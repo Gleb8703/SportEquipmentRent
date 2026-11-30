@@ -15,13 +15,85 @@
 #include <QDateTime>
 #include <algorithm>
 
-MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+MainWindow::MainWindow(QWidget *parent)
+    : QMainWindow(parent),
+      fileManager("sportsEq_state.txt", "sportsEq_log.txt") {
     calendarStartDate = QDate::currentDate().addDays(-2);
     setupUI();
     applyStylesheet();
-    populateInitialData();
+    loadPersistentState();
     refreshAllViews();
     updateSelectionActions();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event) {
+    flushNewLogsToFile();
+    savePersistentState(false);
+    fileManager.appendLog(QString("Приложение закрыто."));
+    QMainWindow::closeEvent(event);
+}
+
+void MainWindow::loadPersistentState() {
+    if (!fileManager.stateFileExists()) {
+        populateInitialData();
+        flushNewLogsToFile();
+        fileManager.appendLog(QString("Первый запуск программы: создан стартовый каталог инвентаря."));
+        savePersistentState(false);
+        return;
+    }
+
+    try {
+        PersistedState st = fileManager.loadState();
+        manager.restoreState(st);
+        fileManager.appendLog(QString("Состояние программы загружено при запуске."));
+    } catch (const std::exception& e) {
+        populateInitialData();
+        flushNewLogsToFile();
+        fileManager.appendLog(QString("Ошибка загрузки состояния, использован стартовый каталог: %1").arg(e.what()));
+    }
+}
+
+void MainWindow::savePersistentState(bool showErrorPopup) {
+    try {
+        fileManager.saveState(manager.exportState());
+    } catch (const std::exception& e) {
+        fileManager.appendLog(QString("Ошибка сохранения состояния: %1").arg(e.what()));        if (showErrorPopup) {
+            QMessageBox::critical(this, "Ошибка сохранения", e.what());
+        }
+    }
+}
+
+void MainWindow::flushNewLogsToFile() {
+    const auto& records = manager.getLogger().getRecords();
+    while (lastFlushedLogCount < records.size()) {
+        const auto& entry = records[lastFlushedLogCount];
+        fileManager.appendLog(entry.second);
+        ++lastFlushedLogCount;
+    }
+}
+
+void MainWindow::onCreateReport() {
+    flushNewLogsToFile();
+    QString defaultName = QString("sportsEq_report_%1.txt")
+                              .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+    QString fileName = QFileDialog::getSaveFileName(
+        this,
+        "Сохранить текстовый отчёт",
+        defaultName,
+        "Текстовые файлы (*.txt);;Все файлы (*)"
+    );
+    if (fileName.isEmpty()) return;
+
+    try {
+        std::string savedPath = fileManager.generateTextReport(manager, fileName.toStdString());
+        QMessageBox::information(
+            this,
+            "Отчёт создан",
+            QString("Текстовый отчёт успешно сохранён:\n%1").arg(QString::fromStdString(savedPath))
+        );
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, "Ошибка создания отчёта", e.what());
+    }
 }
 
 void MainWindow::setupUI() {
@@ -87,12 +159,9 @@ void MainWindow::setupUI() {
 
     sideLayout->addStretch();
 
-    QPushButton* sideLoadBtn = new QPushButton("Открыть базу");
-    sideLoadBtn->setObjectName("secondaryBtn");
-    QPushButton* sideSaveBtn = new QPushButton("Сохранить базу");
-    sideSaveBtn->setObjectName("primaryBtn");
-    sideLayout->addWidget(sideLoadBtn);
-    sideLayout->addWidget(sideSaveBtn);
+    QPushButton* reportBtn = new QPushButton("Создать отчёт");
+    reportBtn->setObjectName("primaryBtn");
+    sideLayout->addWidget(reportBtn);
 
     rootLayout->addWidget(sideMenuFrame);
 
@@ -116,8 +185,7 @@ void MainWindow::setupUI() {
 
     connect(menuToggleBtn, &QPushButton::clicked, this, &MainWindow::onToggleMenu);
     connect(navList, &QListWidget::currentRowChanged, this, &MainWindow::onNavChanged);
-    connect(sideLoadBtn, &QPushButton::clicked, this, &MainWindow::onLoadFile);
-    connect(sideSaveBtn, &QPushButton::clicked, this, &MainWindow::onSaveFile);
+    connect(reportBtn, &QPushButton::clicked, this, &MainWindow::onCreateReport);
 }
 
 void MainWindow::onToggleMenu() {
@@ -690,6 +758,7 @@ void MainWindow::onNavChanged(int index) {
 }
 
 void MainWindow::refreshAllViews() {
+    flushNewLogsToFile();
     refreshRentalTable();
     refreshEditTable();
     refreshCalendarTable();
@@ -826,8 +895,7 @@ void MainWindow::refreshCalendarTable() {
     QDate today = QDate::currentDate();
     for (int d = 0; d < calendarDaysCount; ++d) {
         QDate dt = calendarStartDate.addDays(d);
-        QString label = dt.toString("dd.MM\nddd");
-        headers << label;
+        headers << dt.toString("dd.MM\nddd");
     }
     calendarTable->setHorizontalHeaderLabels(headers);
 
@@ -1165,6 +1233,7 @@ void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
             depVal,
             specStr.toStdString()
         );
+        flushNewLogsToFile();
         refreshRentalTable();
         refreshCalendarTable();
         refreshLogs();
@@ -1627,30 +1696,4 @@ void MainWindow::onShiftCalendarDays(int deltaDays) {
 void MainWindow::onJumpCalendarToday() {
     calendarStartDate = QDate::currentDate().addDays(-2);
     refreshCalendarTable();
-}
-
-void MainWindow::onSaveFile() {
-    QString fileName = QFileDialog::getSaveFileName(this, "Сохранить базу проката", "", "Текстовые файлы (*.txt *.csv);;Все файлы (*)");
-    if (fileName.isEmpty()) return;
-
-    try {
-        manager.saveToFile(fileName.toStdString());
-        refreshLogs();
-        QMessageBox::information(this, "Успех", "Данные безопасно сохранены в файл.");
-    } catch (const FileIOException& e) {
-        QMessageBox::critical(this, "Ошибка сохранения", e.what());
-    }
-}
-
-void MainWindow::onLoadFile() {
-    QString fileName = QFileDialog::getOpenFileName(this, "Загрузить базу проката", "", "Текстовые файлы (*.txt *.csv);;Все файлы (*)");
-    if (fileName.isEmpty()) return;
-
-    try {
-        manager.loadFromFile(fileName.toStdString());
-        refreshAllViews();
-        QMessageBox::information(this, "Успех", "Данные успешно загружены из файла.");
-    } catch (const std::exception& e) {
-        QMessageBox::critical(this, "Ошибка загрузки", e.what());
-    }
 }

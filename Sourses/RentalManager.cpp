@@ -1,6 +1,5 @@
 #include "RentalManager.h"
 #include <algorithm>
-#include <fstream>
 #include <cstdio>
 #include <cmath>
 #include <sstream>
@@ -245,89 +244,38 @@ void RentalManager::sortById() {
               });
 }
 
-void RentalManager::saveToFile(const std::string& filename) const {
-    if (filename.empty()) {
-        throw FileIOException("Не указан путь к файлу.");
-    }
-
-    std::string tempFilename = filename + ".tmp";
-    {
-        std::ofstream outFile(tempFilename, std::ios::out | std::ios::trunc);
-        if (!outFile.is_open()) {
-            throw FileIOException("Не удалось создать временный файл для записи: " + tempFilename);
-        }
-
-        for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) {
-            outFile << **it;
-            if (!outFile.good()) {
-                outFile.close();
-                std::remove(tempFilename.c_str());
-                throw FileIOException("Ошибка записи данных во временный файл.");
-            }
-        }
-        outFile.flush();
-        if (!outFile.good()) {
-            outFile.close();
-            std::remove(tempFilename.c_str());
-            throw FileIOException("Ошибка завершения записи файла.");
-        }
-    }
-
-    std::remove(filename.c_str());
-    if (std::rename(tempFilename.c_str(), filename.c_str()) != 0) {
-        std::remove(tempFilename.c_str());
-        throw FileIOException("Не удалось заменить целевой файл после записи: " + filename);
-    }
-
-    operationLog.addRecord(QString("База безопасно сохранена в файл: %1").arg(QString::fromStdString(filename)));
+PersistedState RentalManager::exportState() const {
+    PersistedState st;
+    st.inventory = inventory;
+    st.clientsDirectory = clientsDirectory;
+    st.clientHistory = clientHistory;
+    st.timelineRecords = allTimelineRecords;
+    return st;
 }
 
-void RentalManager::loadFromFile(const std::string& filename) {
-    if (filename.empty()) {
-        throw FileIOException("Не указан путь к файлу.");
-    }
+void RentalManager::restoreState(const PersistedState& state) {
+    std::vector<std::shared_ptr<SportEquipment>> newInv;
+    std::map<int, std::shared_ptr<SportEquipment>> newIdx;
+    int maxId = 0;
 
-    std::ifstream inFile(filename, std::ios::in);
-    if (!inFile.is_open()) {
-        throw FileIOException("Не удалось открыть файл для чтения: " + filename);
-    }
-
-    std::vector<std::shared_ptr<SportEquipment>> tempInventory;
-    std::map<int, std::shared_ptr<SportEquipment>> tempIndex;
-    int tempNextId = 1;
-
-    std::shared_ptr<SportEquipment> item;
-    while (inFile >> item) {
-        if (item) {
-            if (tempIndex.find(item->getId()) != tempIndex.end()) {
-                throw FileIOException("Дублирующийся ID инвентаря в файле: " + std::to_string(item->getId()));
-            }
-            tempInventory.push_back(item);
-            tempIndex[item->getId()] = item;
-            if (item->getId() >= tempNextId) {
-                tempNextId = item->getId() + 1;
-            }
-            if (item->getIsRented()) {
-                clientsDirectory[item->getRenterName()] = ClientInfo{
-                    item->getRenterName(),
-                    item->getRenterPhone(),
-                    item->getRenterEmail()
-                };
-            }
+    for (const auto& item : state.inventory) {
+        if (!item) continue;
+        if (newIdx.find(item->getId()) != newIdx.end()) {
+            throw FileIOException("Дублирующийся ID инвентаря при восстановлении состояния.");
+        }
+        newInv.push_back(item);
+        newIdx[item->getId()] = item;
+        if (item->getId() > maxId) {
+            maxId = item->getId();
         }
     }
 
-    if (inFile.bad()) {
-        throw FileIOException("Системная ошибка чтения потока из файла: " + filename);
-    }
-
-    inventory.swap(tempInventory);
-    idIndex.swap(tempIndex);
-    nextId = tempNextId;
-
-    operationLog.addRecord(QString("База успешно загружена с проверкой целостности: %1 (позиций: %2)")
-                           .arg(QString::fromStdString(filename))
-                           .arg(inventory.size()));
+    inventory.swap(newInv);
+    idIndex.swap(newIdx);
+    clientsDirectory = state.clientsDirectory;
+    clientHistory = state.clientHistory;
+    allTimelineRecords = state.timelineRecords;
+    nextId = maxId + 1;
 }
 
 std::vector<RentalRecord> RentalManager::getClientHistory(const std::string& clientName) const {

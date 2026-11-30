@@ -20,6 +20,8 @@ qt_add_executable(sportsEqSystem
     Include/TemplatesAndUtils.h
     Include/SportEquipment.h
     Include/RentalManager.h
+    Include/FileManager.h
+    Sourses/FileManager.cpp
 )
 target_include_directories(sportsEqSystem PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Include

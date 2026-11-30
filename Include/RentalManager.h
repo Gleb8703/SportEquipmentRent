@@ -7,35 +7,14 @@
 #include <string>
 #include <ctime>
 #include "SportEquipment.h"
+#include "FileManager.h"
 #include "TemplatesAndUtils.h"
-
-struct ClientInfo {
-    std::string name;
-    std::string phone;
-    std::string email;
-};
-
-struct RentalRecord {
-    int equipmentId;
-    std::string equipmentTitle; // Производитель + наименование
-    std::string clientName;
-    std::string clientPhone;
-    std::string clientEmail;
-    std::time_t startTimestamp = 0;
-    std::time_t endTimestamp = 0;
-    std::string startTimeStr;
-    std::string endTimeStr;
-    int hours;
-    double deposit;
-    double rentalCost;
-    bool completed;
-};
 
 struct ReturnSummary {
     double rentalCost;
     double deposit;
-    double depositRefund;   // Сколько вернуть клиенту (если >= 0)
-    double extraPayment;    // Сколько доплатить сверх залога (если аренда дороже залога)
+    double depositRefund;
+    double extraPayment;
     int calculatedHours;
 };
 
@@ -70,9 +49,8 @@ public:
     void sortByPrice(bool ascending = true);
     void sortById();
 
-    // Безопасная работа с файлами (атомарное сохранение и загрузка с откатом)
-    void saveToFile(const std::string& filename) const;
-    void loadFromFile(const std::string& filename);
+    PersistedState exportState() const;
+    void restoreState(const PersistedState& state);
 
     const std::vector<std::shared_ptr<SportEquipment>>& getAll() const { return inventory; }
     const HistoryLogger<QString>& getLogger() const { return operationLog; }

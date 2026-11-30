@@ -15,7 +15,9 @@
 #include <QListWidget>
 #include <QFrame>
 #include <QDate>
+#include <QCloseEvent>
 #include "RentalManager.h"
+#include "FileManager.h"
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -23,6 +25,9 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override = default;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void onToggleMenu();
@@ -36,8 +41,7 @@ private slots:
     void onSortByPrice();
     void onFilterChanged();
     void onResetFilters();
-    void onSaveFile();
-    void onLoadFile();
+    void onCreateReport();
     void onEditTableItemChanged(QTableWidgetItem* item);
     void onEditTableCellClicked(int row, int column);
     void onShiftCalendarDays(int deltaDays);
@@ -45,8 +49,10 @@ private slots:
 
 private:
     RentalManager manager;
+    FileManager fileManager;
     bool sortAscending = true;
     bool isPopulatingEditTable = false;
+    size_t lastFlushedLogCount = 0;
 
     // Кнопка открытия/скрытия меню и боковая панель
     QPushButton* menuToggleBtn;
@@ -95,6 +101,9 @@ private:
     void setupCalendarPage(QWidget* page);
     void applyStylesheet();
     void populateInitialData();
+    void loadPersistentState();
+    void savePersistentState(bool showErrorPopup);
+    void flushNewLogsToFile();
 
     void refreshAllViews();
     void refreshRentalTable();
