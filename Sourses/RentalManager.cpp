@@ -38,6 +38,27 @@ void RentalManager::addEquipment(std::shared_ptr<SportEquipment> item) {
                            .arg(item->getDeposit(), 0, 'f', 2));
 }
 
+void RentalManager::updateEquipment(int id, const std::string& manufacturer, const std::string& name,
+                                    double rate, double depositAmount, const std::string& specificStr) {
+    auto item = findById(id);
+    if (!item) {
+        throw InvalidDataException("Инвентарь не найден.");
+    }
+
+    item->setManufacturer(manufacturer);
+    item->setName(name);
+    item->setHourlyRate(rate);
+    item->setDeposit(depositAmount);
+    item->applySpecificFromString(specificStr);
+
+    operationLog.addRecord(QString("Обновлён инвентарь ID #%1: %2 %3 (%4 ₽/ч, залог %5 ₽)")
+                           .arg(id)
+                           .arg(QString::fromStdString(item->getManufacturer()))
+                           .arg(QString::fromStdString(item->getName()))
+                           .arg(item->getHourlyRate(), 0, 'f', 2)
+                           .arg(item->getDeposit(), 0, 'f', 2));
+}
+
 void RentalManager::removeEquipment(int id) {
     auto it = std::find_if(inventory.begin(), inventory.end(),
                            [id](const std::shared_ptr<SportEquipment>& eq) {
@@ -92,6 +113,7 @@ void RentalManager::rentEquipment(int id, const std::string& clientName,
     }
 
     std::time_t now = std::time(nullptr);
+    std::time_t estEnd = now + static_cast<std::time_t>(plannedHours) * 3600;
     item->rentOut(clientName, clientPhone, clientEmail, now);
     double estCost = item->calculateRentalCost(plannedHours);
 
@@ -104,6 +126,8 @@ void RentalManager::rentEquipment(int id, const std::string& clientName,
         clientName,
         clientPhone,
         clientEmail,
+        now,
+        estEnd,
         formatTimestamp(now),
         "В процессе",
         plannedHours,
@@ -112,6 +136,7 @@ void RentalManager::rentEquipment(int id, const std::string& clientName,
         false
     };
     clientHistory[clientName].push_back(rec);
+    allTimelineRecords.push_back(rec);
 
     operationLog.addRecord(QString("Выдан в прокат: %1 -> Клиент: %2 (тел: %3, email: %4, залог %5 ₽, план %6 ч. / ~%7 ₽)")
                            .arg(QString::fromStdString(fullTitle))
@@ -141,13 +166,14 @@ ReturnSummary RentalManager::returnEquipment(int id, int actualHours) {
     std::string fullTitle = item->getManufacturer() + " " + item->getName();
     double depositAmount = item->getDeposit();
     double finalCost = item->calculateRentalCost(actualHours);
-    std::time_t endTs = std::time(nullptr);
+    std::time_t startTs = item->getRentStartTime();
+    std::time_t endTs = (startTs > 0) ? (startTs + static_cast<std::time_t>(actualHours) * 3600) : std::time(nullptr);
 
-    // Обновляем последнюю незавершенную запись в истории клиента
     auto& historyVec = clientHistory[client];
     bool updatedExisting = false;
     for (auto it = historyVec.rbegin(); it != historyVec.rend(); ++it) {
         if (!it->completed && it->equipmentId == id) {
+            it->endTimestamp = endTs;
             it->endTimeStr = formatTimestamp(endTs);
             it->hours = actualHours;
             it->rentalCost = finalCost;
@@ -156,20 +182,36 @@ ReturnSummary RentalManager::returnEquipment(int id, int actualHours) {
             break;
         }
     }
+
+    for (auto it = allTimelineRecords.rbegin(); it != allTimelineRecords.rend(); ++it) {
+        if (!it->completed && it->equipmentId == id && it->clientName == client) {
+            it->endTimestamp = endTs;
+            it->endTimeStr = formatTimestamp(endTs);
+            it->hours = actualHours;
+            it->rentalCost = finalCost;
+            it->completed = true;
+            break;
+        }
+    }
+
     if (!updatedExisting) {
-        historyVec.push_back(RentalRecord{
+        RentalRecord doneRec{
             item->getId(),
             fullTitle,
             client,
             phone,
             email,
-            formatTimestamp(item->getRentStartTime()),
+            startTs,
+            endTs,
+            formatTimestamp(startTs),
             formatTimestamp(endTs),
             actualHours,
             depositAmount,
             finalCost,
             true
-        });
+        };
+        historyVec.push_back(doneRec);
+        allTimelineRecords.push_back(doneRec);
     }
 
     item->returnItem();
@@ -231,7 +273,6 @@ void RentalManager::saveToFile(const std::string& filename) const {
         }
     }
 
-    // Безопасная замена целевого файла
     std::remove(filename.c_str());
     if (std::rename(tempFilename.c_str(), filename.c_str()) != 0) {
         std::remove(tempFilename.c_str());
@@ -251,7 +292,6 @@ void RentalManager::loadFromFile(const std::string& filename) {
         throw FileIOException("Не удалось открыть файл для чтения: " + filename);
     }
 
-    // Парсим во временные структуры — при ошибке текущая база не пострадает
     std::vector<std::shared_ptr<SportEquipment>> tempInventory;
     std::map<int, std::shared_ptr<SportEquipment>> tempIndex;
     int tempNextId = 1;
@@ -281,7 +321,6 @@ void RentalManager::loadFromFile(const std::string& filename) {
         throw FileIOException("Системная ошибка чтения потока из файла: " + filename);
     }
 
-    // Атомарно применяем загруженные данные
     inventory.swap(tempInventory);
     idIndex.swap(tempIndex);
     nextId = tempNextId;

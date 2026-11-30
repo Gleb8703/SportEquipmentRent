@@ -21,6 +21,8 @@ struct RentalRecord {
     std::string clientName;
     std::string clientPhone;
     std::string clientEmail;
+    std::time_t startTimestamp = 0;
+    std::time_t endTimestamp = 0;
     std::string startTimeStr;
     std::string endTimeStr;
     int hours;
@@ -43,6 +45,7 @@ private:
     std::map<int, std::shared_ptr<SportEquipment>> idIndex;
     std::map<std::string, ClientInfo> clientsDirectory;
     std::map<std::string, std::vector<RentalRecord>> clientHistory;
+    std::vector<RentalRecord> allTimelineRecords;
     mutable HistoryLogger<QString> operationLog;
 
     int nextId = 1;
@@ -53,6 +56,8 @@ public:
     RentalManager() = default;
 
     void addEquipment(std::shared_ptr<SportEquipment> item);
+    void updateEquipment(int id, const std::string& manufacturer, const std::string& name,
+                         double rate, double depositAmount, const std::string& specificStr);
     void removeEquipment(int id);
     std::shared_ptr<SportEquipment> findById(int id) const;
 
@@ -72,6 +77,7 @@ public:
     const std::vector<std::shared_ptr<SportEquipment>>& getAll() const { return inventory; }
     const HistoryLogger<QString>& getLogger() const { return operationLog; }
     const std::map<std::string, std::vector<RentalRecord>>& getClientHistoryMap() const { return clientHistory; }
+    const std::vector<RentalRecord>& getTimelineRecords() const { return allTimelineRecords; }
     std::vector<RentalRecord> getClientHistory(const std::string& clientName) const;
     std::vector<std::string> getKnownClients() const;
     ClientInfo getClientInfo(const std::string& clientName) const;

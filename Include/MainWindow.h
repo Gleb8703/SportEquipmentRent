@@ -12,7 +12,9 @@
 #include <QTextEdit>
 #include <QLabel>
 #include <QStackedWidget>
-#include <QTabWidget>
+#include <QListWidget>
+#include <QFrame>
+#include <QDate>
 #include "RentalManager.h"
 
 class MainWindow : public QMainWindow {
@@ -23,6 +25,8 @@ public:
     ~MainWindow() override = default;
 
 private slots:
+    void onToggleMenu();
+    void onNavChanged(int index);
     void onCategoryChanged(int index);
     void onAddEquipment();
     void onRemoveEquipment();
@@ -34,22 +38,37 @@ private slots:
     void onResetFilters();
     void onSaveFile();
     void onLoadFile();
+    void onEditTableItemChanged(QTableWidgetItem* item);
+    void onEditTableCellClicked(int row, int column);
+    void onShiftCalendarDays(int deltaDays);
+    void onJumpCalendarToday();
 
 private:
     RentalManager manager;
     bool sortAscending = true;
+    bool isPopulatingEditTable = false;
 
-    // Фильтры и верхняя панель
+    // Кнопка открытия/скрытия меню и боковая панель
+    QPushButton* menuToggleBtn;
+    QFrame* sideMenuFrame;
+    QListWidget* navList;
+    QStackedWidget* pagesStack;
+
+    // --- Страница 1: Прокат и каталог ---
     QLineEdit* searchEdit;
     QComboBox* filterStatusCombo;
     QComboBox* filterCategoryCombo;
     QPushButton* sortPriceBtn;
-
-    // Таблица инвентаря
     QTableWidget* tableWidget;
+    QLabel* selectedInfoLabel;
+    QPushButton* rentBtn;
+    QPushButton* returnBtn;
+    QPushButton* removeBtn;
+    QTextEdit* logTextEdit;
 
-    // Правая панель (вкладки: добавление и операции)
-    QTabWidget* rightTabs;
+    // --- Страница 2: Редактирование и добавление ---
+    QTableWidget* editTableWidget;
+    QLabel* editHintLabel;
     QComboBox* categoryCombo;
     QLineEdit* manufacturerEdit;
     QLabel* manufacturerErrorLabel;
@@ -62,23 +81,31 @@ private:
     QComboBox* cyclingMaterialCombo;
     QCheckBox* waterJacketCheck;
 
-    QLabel* selectedInfoLabel;
-    QPushButton* rentBtn;
-    QPushButton* returnBtn;
-    QPushButton* removeBtn;
-
-    // Журнал событий
-    QTextEdit* logTextEdit;
+    // --- Страница 3: Календарь аренды ---
+    QDate calendarStartDate;
+    int calendarDaysCount = 14;
+    QComboBox* calCategoryCombo;
+    QLineEdit* calSearchEdit;
+    QLabel* calPeriodLabel;
+    QTableWidget* calendarTable;
 
     void setupUI();
+    void setupRentalPage(QWidget* page);
+    void setupEditPage(QWidget* page);
+    void setupCalendarPage(QWidget* page);
     void applyStylesheet();
     void populateInitialData();
-    void refreshTable();
+
+    void refreshAllViews();
+    void refreshRentalTable();
+    void refreshEditTable();
+    void refreshCalendarTable();
     void refreshLogs();
+
     void clearValidationError(QLineEdit* edit, QLabel* errorLabel);
     void showValidationError(QLineEdit* edit, QLabel* errorLabel, const QString& message);
     void updateSelectionActions();
-    int getSelectedEquipmentId() const;
+    int getSelectedEquipmentId(QTableWidget* targetTable = nullptr) const;
     QString getSelectedRenterName() const;
 };
 

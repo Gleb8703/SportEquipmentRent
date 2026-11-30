@@ -2,6 +2,8 @@
 #include <sstream>
 #include <iomanip>
 #include <vector>
+#include <algorithm>
+#include <cctype>
 
 std::string escapeField(const std::string& raw) {
     std::string out;
@@ -53,6 +55,14 @@ static std::vector<std::string> splitEscapedLine(const std::string& line) {
     return fields;
 }
 
+static std::string trimAscii(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return s.substr(start, end - start);
+}
+
 SportEquipment::SportEquipment(int id, const std::string& manufacturer, const std::string& name,
                                double rate, double depositAmount,
                                bool rented, const std::string& renter, std::time_t startTime,
@@ -88,6 +98,36 @@ SportEquipment::SportEquipment(int id, const std::string& manufacturer, const st
     } else if (rentStartTime == 0) {
         rentStartTime = std::time(nullptr);
     }
+}
+
+void SportEquipment::setManufacturer(const std::string& value) {
+    std::string trimmed = trimAscii(value);
+    if (trimmed.empty()) {
+        throw InvalidDataException("Компания-производитель не может быть пустой.");
+    }
+    manufacturer = trimmed;
+}
+
+void SportEquipment::setName(const std::string& value) {
+    std::string trimmed = trimAscii(value);
+    if (trimmed.empty()) {
+        throw InvalidDataException("Наименование инвентаря не может быть пустым.");
+    }
+    name = trimmed;
+}
+
+void SportEquipment::setHourlyRate(double rate) {
+    if (rate <= 0.0) {
+        throw InvalidDataException("Стоимость аренды в час должна быть больше нуля.");
+    }
+    hourlyRate = rate;
+}
+
+void SportEquipment::setDeposit(double depositAmount) {
+    if (depositAmount < 0.0) {
+        throw InvalidDataException("Сумма залога не может быть отрицательной.");
+    }
+    deposit = depositAmount;
 }
 
 std::string SportEquipment::getFormattedRentStart() const {
@@ -170,7 +210,6 @@ std::istream& operator>>(std::istream& is, std::shared_ptr<SportEquipment>& item
         if (onlySpaces) continue;
 
         auto fields = splitEscapedLine(line);
-        // Поддержка нового формата (12 полей: с manufacturer, phone, email) и старого (9 полей)
         if (fields.size() != 12 && fields.size() != 9) {
             throw FileIOException("Некорректное количество полей в строке базы.");
         }
@@ -252,13 +291,36 @@ WinterEquipment::WinterEquipment(int id, const std::string& manufacturer, const 
                                  const std::string& phone, const std::string& email)
     : SportEquipment(id, manufacturer, name, rate, depositAmount, rented, renter, startTime, phone, email),
       sizeCm(sizeCm) {
-    if (sizeCm < 50 || sizeCm > 250) {
+    setSizeCm(sizeCm);
+}
+
+void WinterEquipment::setSizeCm(int value) {
+    if (value < 50 || value > 250) {
         throw InvalidDataException("Некорректная ростовка зимнего инвентаря (допустимо 50-250 см).");
     }
+    sizeCm = value;
 }
 
 std::string WinterEquipment::getSpecificInfo() const {
     return "Ростовка: " + std::to_string(sizeCm) + " см";
+}
+
+void WinterEquipment::applySpecificFromString(const std::string& value) {
+    std::string cleaned;
+    for (char c : value) {
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+            cleaned.push_back(c);
+        }
+    }
+    if (cleaned.empty()) {
+        throw InvalidDataException("Укажите числовую ростовку в см (50..250).");
+    }
+    try {
+        int val = std::stoi(cleaned);
+        setSizeCm(val);
+    } catch (const std::exception&) {
+        throw InvalidDataException("Некорректное значение ростовки (50..250 см).");
+    }
 }
 
 double WinterEquipment::calculateRentalCost(int hours) const {
@@ -281,13 +343,28 @@ CyclingEquipment::CyclingEquipment(int id, const std::string& manufacturer, cons
                                    const std::string& phone, const std::string& email)
     : SportEquipment(id, manufacturer, name, rate, depositAmount, rented, renter, startTime, phone, email),
       frameMaterial(material) {
-    if (material.empty()) {
+    setFrameMaterial(material);
+}
+
+void CyclingEquipment::setFrameMaterial(const std::string& material) {
+    std::string trimmed = trimAscii(material);
+    if (trimmed.empty()) {
         throw InvalidDataException("Не указан материал рамы.");
     }
+    frameMaterial = trimmed;
 }
 
 std::string CyclingEquipment::getSpecificInfo() const {
     return "Рама: " + frameMaterial;
+}
+
+void CyclingEquipment::applySpecificFromString(const std::string& value) {
+    std::string trimmed = trimAscii(value);
+    const std::string prefix = "Рама:";
+    if (trimmed.rfind(prefix, 0) == 0) {
+        trimmed = trimAscii(trimmed.substr(prefix.size()));
+    }
+    setFrameMaterial(trimmed);
 }
 
 double CyclingEquipment::calculateRentalCost(int hours) const {
@@ -313,6 +390,22 @@ WaterEquipment::WaterEquipment(int id, const std::string& manufacturer, const st
 
 std::string WaterEquipment::getSpecificInfo() const {
     return includesLifeJacket ? "Спасжилет в комплекте" : "Без спасжилета";
+}
+
+void WaterEquipment::applySpecificFromString(const std::string& value) {
+    std::string lower;
+    for (char c : value) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (lower.find("без") != std::string::npos || lower == "0" || lower == "нет" || lower == "false") {
+        includesLifeJacket = false;
+        return;
+    }
+    if (lower.find("спасжилет") != std::string::npos || lower == "1" || lower == "да" || lower == "true") {
+        includesLifeJacket = true;
+        return;
+    }
+    throw InvalidDataException("Укажите наличие спасжилета («Спасжилет в комплекте» или «Без спасжилета»).");
 }
 
 double WaterEquipment::calculateRentalCost(int hours) const {

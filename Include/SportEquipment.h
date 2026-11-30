@@ -37,6 +37,7 @@ public:
     // Чисто виртуальные функции
     virtual std::string getCategory() const = 0;
     virtual std::string getSpecificInfo() const = 0;
+    virtual void applySpecificFromString(const std::string& value) = 0;
     virtual double calculateRentalCost(int hours) const = 0;
     virtual void serialize(std::ostream& os) const = 0;
 
@@ -53,6 +54,11 @@ public:
     std::string getRenterEmail() const { return renterEmail; }
     std::time_t getRentStartTime() const { return rentStartTime; }
     std::string getFormattedRentStart() const;
+
+    void setManufacturer(const std::string& value);
+    void setName(const std::string& value);
+    void setHourlyRate(double rate);
+    void setDeposit(double depositAmount);
 
     void rentOut(const std::string& client, const std::string& phone = "-",
                  const std::string& email = "-", std::time_t startTime = 0);
@@ -79,8 +85,12 @@ public:
                     std::time_t startTime = 0,
                     const std::string& phone = "-", const std::string& email = "-");
 
+    int getSizeCm() const { return sizeCm; }
+    void setSizeCm(int value);
+
     std::string getCategory() const override { return "Зимний инвентарь"; }
     std::string getSpecificInfo() const override;
+    void applySpecificFromString(const std::string& value) override;
     double calculateRentalCost(int hours) const override;
     void serialize(std::ostream& os) const override;
 };
@@ -97,8 +107,12 @@ public:
                      std::time_t startTime = 0,
                      const std::string& phone = "-", const std::string& email = "-");
 
+    std::string getFrameMaterial() const { return frameMaterial; }
+    void setFrameMaterial(const std::string& material);
+
     std::string getCategory() const override { return "Велоспорт"; }
     std::string getSpecificInfo() const override;
+    void applySpecificFromString(const std::string& value) override;
     double calculateRentalCost(int hours) const override;
     void serialize(std::ostream& os) const override;
 };
@@ -115,8 +129,12 @@ public:
                    std::time_t startTime = 0,
                    const std::string& phone = "-", const std::string& email = "-");
 
+    bool getIncludesLifeJacket() const { return includesLifeJacket; }
+    void setIncludesLifeJacket(bool hasJacket) { includesLifeJacket = hasJacket; }
+
     std::string getCategory() const override { return "Водный инвентарь"; }
     std::string getSpecificInfo() const override;
+    void applySpecificFromString(const std::string& value) override;
     double calculateRentalCost(int hours) const override;
     void serialize(std::ostream& os) const override;
 };
