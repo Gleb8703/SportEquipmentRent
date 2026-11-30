@@ -30,7 +30,7 @@ void RentalManager::addEquipment(std::shared_ptr<SportEquipment> item) {
     if (item->getId() >= nextId) {
         nextId = item->getId() + 1;
     }
-    operationLog.addRecord(QString("Добавлен инвентарь: %1 %2 (ID: %3, залог: %4 ₽)")
+    operationLog.addRecord(QString("Добавлен инвентарь: %1 %2 (ID: %3, залог: %4 Br)")
                            .arg(QString::fromStdString(item->getManufacturer()))
                            .arg(QString::fromStdString(item->getName()))
                            .arg(item->getId())
@@ -50,7 +50,7 @@ void RentalManager::updateEquipment(int id, const std::string& manufacturer, con
     item->setDeposit(depositAmount);
     item->applySpecificFromString(specificStr);
 
-    operationLog.addRecord(QString("Обновлён инвентарь ID #%1: %2 %3 (%4 ₽/ч, залог %5 ₽)")
+    operationLog.addRecord(QString("Обновлён инвентарь ID #%1: %2 %3 (%4 Br/ч, залог %5 Br)")
                            .arg(id)
                            .arg(QString::fromStdString(item->getManufacturer()))
                            .arg(QString::fromStdString(item->getName()))
@@ -137,7 +137,7 @@ void RentalManager::rentEquipment(int id, const std::string& clientName,
     clientHistory[clientName].push_back(rec);
     allTimelineRecords.push_back(rec);
 
-    operationLog.addRecord(QString("Выдан в прокат: %1 -> Клиент: %2 (тел: %3, email: %4, залог %5 ₽, план %6 ч. / ~%7 ₽)")
+    operationLog.addRecord(QString("Выдан в прокат: %1 -> Клиент: %2 (тел: %3, email: %4, залог %5 Br, план %6 ч. / ~%7 Br)")
                            .arg(QString::fromStdString(fullTitle))
                            .arg(QString::fromStdString(clientName))
                            .arg(QString::fromStdString(clientPhone))
@@ -218,7 +218,7 @@ ReturnSummary RentalManager::returnEquipment(int id, int actualHours) {
     double refund = (depositAmount >= finalCost) ? (depositAmount - finalCost) : 0.0;
     double extra = (finalCost > depositAmount) ? (finalCost - depositAmount) : 0.0;
 
-    operationLog.addRecord(QString("Возврат: %1 от %2 (факт: %3 ч., аренда: %4 ₽, залог: %5 ₽, к возврату: %6 ₽, доплата: %7 ₽)")
+    operationLog.addRecord(QString("Возврат: %1 от %2 (факт: %3 ч., аренда: %4 Br, залог: %5 Br, к возврату: %6 Br, доплата: %7 Br)")
                            .arg(QString::fromStdString(fullTitle))
                            .arg(QString::fromStdString(client))
                            .arg(actualHours)

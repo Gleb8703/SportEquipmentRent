@@ -15,6 +15,21 @@
 #include <QDateTime>
 #include <algorithm>
 
+namespace {
+QString russianShortDayName(const QDate& date) {
+    switch (date.dayOfWeek()) {
+    case Qt::Monday:    return "пн";
+    case Qt::Tuesday:   return "вт";
+    case Qt::Wednesday: return "ср";
+    case Qt::Thursday:  return "чт";
+    case Qt::Friday:    return "пт";
+    case Qt::Saturday:  return "сб";
+    case Qt::Sunday:    return "вс";
+    default:            return "";
+    }
+}
+} // namespace
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       fileManager("sportsEq_state.txt", "sportsEq_log.txt") {
@@ -57,7 +72,8 @@ void MainWindow::savePersistentState(bool showErrorPopup) {
     try {
         fileManager.saveState(manager.exportState());
     } catch (const std::exception& e) {
-        fileManager.appendLog(QString("Ошибка сохранения состояния: %1").arg(e.what()));        if (showErrorPopup) {
+        fileManager.appendLog(QString("Ошибка сохранения состояния: %1").arg(e.what()));
+        if (showErrorPopup) {
             QMessageBox::critical(this, "Ошибка сохранения", e.what());
         }
     }
@@ -243,7 +259,7 @@ void MainWindow::setupRentalPage(QWidget* page) {
 
     tableWidget = new QTableWidget(0, 10);
     tableWidget->setHorizontalHeaderLabels({
-        "ID", "Категория", "Производитель", "Наименование", "Тариф (₽/ч)", "Залог (₽)",
+        "ID", "Категория", "Производитель", "Наименование", "Тариф (Br/ч)", "Залог (Br)",
         "Характеристики", "Статус", "Арендатор", "Выдан"
     });
     tableWidget->setAlternatingRowColors(true);
@@ -345,14 +361,14 @@ void MainWindow::setupEditPage(QWidget* page) {
     QSplitter* splitter = new QSplitter(Qt::Horizontal);
     splitter->setHandleWidth(8);
 
-    QGroupBox* editTableGroup = new QGroupBox("Редактирование позиций (нажмите на ячейку для правки или на «+» внизу для новой строки)");
+    QGroupBox* editTableGroup = new QGroupBox("Редактирование позиций (нажмите на ячейку для правки)");
     QVBoxLayout* tableLay = new QVBoxLayout(editTableGroup);
     tableLay->setContentsMargins(10, 12, 10, 10);
     tableLay->setSpacing(6);
 
     editTableWidget = new QTableWidget(0, 7);
     editTableWidget->setHorizontalHeaderLabels({
-        "ID", "Категория", "Производитель", "Наименование", "Тариф (₽/ч)", "Залог (₽)", "Характеристики"
+        "ID", "Категория", "Производитель", "Наименование", "Тариф (Br/ч)", "Залог (Br)", "Характеристики"
     });
     editTableWidget->setAlternatingRowColors(true);
     editTableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -371,7 +387,7 @@ void MainWindow::setupEditPage(QWidget* page) {
     hdr->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     hdr->setSectionResizeMode(6, QHeaderView::ResizeToContents);
 
-    editHintLabel = new QLabel("Совет: нажмите на ячейку любой позиции, чтобы изменить значение. Клик по строке «+» добавит новый инвентарь.");
+    editHintLabel = new QLabel("Совет: нажмите на ячейку любой позиции, чтобы изменить значение. Новые позиции добавляются через форму справа.");
     editHintLabel->setObjectName("mutedLabel");
     editHintLabel->setWordWrap(true);
 
@@ -424,17 +440,17 @@ void MainWindow::setupEditPage(QWidget* page) {
     nameLay->addWidget(nameErrorLabel);
 
     rateSpin = new QDoubleSpinBox();
-    rateSpin->setRange(10.0, 50000.0);
+    rateSpin->setRange(1.0, 50000.0);
     rateSpin->setDecimals(2);
-    rateSpin->setValue(350.0);
-    rateSpin->setSuffix(" ₽/ч");
+    rateSpin->setValue(15.0);
+    rateSpin->setSuffix(" Br/ч");
     rateSpin->setFixedWidth(170);
 
     depositSpin = new QDoubleSpinBox();
     depositSpin->setRange(0.0, 200000.0);
     depositSpin->setDecimals(2);
-    depositSpin->setValue(2000.0);
-    depositSpin->setSuffix(" ₽");
+    depositSpin->setValue(100.0);
+    depositSpin->setSuffix(" Br");
     depositSpin->setFixedWidth(170);
 
     specificStack = new QStackedWidget();
@@ -735,10 +751,10 @@ void MainWindow::applyStylesheet() {
 
 void MainWindow::populateInitialData() {
     try {
-        manager.addEquipment(std::make_shared<WinterEquipment>(1, "Burton", "Сноуборд Custom", 450.0, 2500.0, 158));
-        manager.addEquipment(std::make_shared<WinterEquipment>(2, "Fischer", "Горные лыжи RC4", 500.0, 3000.0, 175));
-        manager.addEquipment(std::make_shared<CyclingEquipment>(3, "Merida", "Горный велосипед Big.Seven", 300.0, 4000.0, "Алюминий"));
-        manager.addEquipment(std::make_shared<WaterEquipment>(4, "Gladiator", "SUP-борд Origin 10.6", 600.0, 3500.0, true));
+        manager.addEquipment(std::make_shared<WinterEquipment>(1, "Burton", "Сноуборд Custom", 18.0, 100.0, 158));
+        manager.addEquipment(std::make_shared<WinterEquipment>(2, "Fischer", "Горные лыжи RC4", 20.0, 120.0, 175));
+        manager.addEquipment(std::make_shared<CyclingEquipment>(3, "Merida", "Горный велосипед Big.Seven", 12.0, 150.0, "Алюминий"));
+        manager.addEquipment(std::make_shared<WaterEquipment>(4, "Gladiator", "SUP-борд Origin 10.6", 22.0, 140.0, true));
     } catch (const std::exception& e) {
         QMessageBox::critical(this, "Ошибка инициализации", e.what());
     }
@@ -853,37 +869,6 @@ void MainWindow::refreshEditTable() {
         editTableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecificInfo())));
     }
 
-    int plusRow = editTableWidget->rowCount();
-    editTableWidget->insertRow(plusRow);
-
-    QTableWidgetItem* plusCell = new QTableWidgetItem("+");
-    plusCell->setTextAlignment(Qt::AlignCenter);
-    QFont plusFont = plusCell->font();
-    plusFont.setBold(true);
-    plusFont.setPointSize(14);
-    plusCell->setFont(plusFont);
-    plusCell->setForeground(QColor("#15803d"));
-    plusCell->setBackground(QColor("#f0fdf4"));
-    plusCell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-
-    QTableWidgetItem* addLabelCell = new QTableWidgetItem("Добавить новый инвентарь (нажмите «+» или заполните форму справа)");
-    addLabelCell->setForeground(QColor("#15803d"));
-    addLabelCell->setBackground(QColor("#f0fdf4"));
-    QFont addFont = addLabelCell->font();
-    addFont.setItalic(true);
-    addFont.setBold(true);
-    addLabelCell->setFont(addFont);
-    addLabelCell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-
-    editTableWidget->setItem(plusRow, 0, plusCell);
-    editTableWidget->setItem(plusRow, 1, addLabelCell);
-    for (int col = 2; col < editTableWidget->columnCount(); ++col) {
-        QTableWidgetItem* filler = new QTableWidgetItem("");
-        filler->setBackground(QColor("#f0fdf4"));
-        filler->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        editTableWidget->setItem(plusRow, col, filler);
-    }
-
     isPopulatingEditTable = false;
 }
 
@@ -895,7 +880,8 @@ void MainWindow::refreshCalendarTable() {
     QDate today = QDate::currentDate();
     for (int d = 0; d < calendarDaysCount; ++d) {
         QDate dt = calendarStartDate.addDays(d);
-        headers << dt.toString("dd.MM\nddd");
+        QString label = dt.toString("dd.MM") + "\n" + russianShortDayName(dt);
+        headers << label;
     }
     calendarTable->setHorizontalHeaderLabels(headers);
 
@@ -953,7 +939,7 @@ void MainWindow::refreshCalendarTable() {
                 .arg(QString::fromStdString(item->getName()))
         );
         equipCell->setToolTip(
-            QString("%1 • %2 • %3 ₽/ч")
+            QString("%1 • %2 • %3 Br/ч")
                 .arg(QString::fromStdString(item->getCategory()))
                 .arg(QString::fromStdString(item->getSpecificInfo()))
                 .arg(item->getHourlyRate(), 0, 'f', 0)
@@ -999,7 +985,7 @@ void MainWindow::refreshCalendarTable() {
                         : "в прокате";
 
                     cellLabels << QString("%1 (%2–%3)").arg(cName, startHM, endHM);
-                    tooltips << QString("Клиент: %1\nТел.: %2 | Email: %3\nС %4 по %5 (%6 ч., %7 ₽)")
+                    tooltips << QString("Клиент: %1\nТел.: %2 | Email: %3\nС %4 по %5 (%6 ч., %7 Br)")
                                     .arg(cName)
                                     .arg(QString::fromStdString(rec.clientPhone))
                                     .arg(QString::fromStdString(rec.clientEmail))
@@ -1083,7 +1069,7 @@ void MainWindow::updateSelectionActions() {
     selectedInfoLabel->setText(
         QString("<b>%1 %2</b> (ID #%3)<br>"
                 "Категория: %4<br>"
-                "Тариф: %5 ₽/ч • Залог: %6 ₽<br>"
+                "Тариф: %5 Br/ч • Залог: %6 Br<br>"
                 "Статус: %7")
             .arg(QString::fromStdString(item->getManufacturer()).toHtmlEscaped())
             .arg(QString::fromStdString(item->getName()).toHtmlEscaped())
@@ -1175,27 +1161,15 @@ void MainWindow::onAddEquipment() {
     }
 }
 
-void MainWindow::onEditTableCellClicked(int row, int) {
-    int lastRow = editTableWidget->rowCount() - 1;
-    if (lastRow >= 0 && row == lastRow) {
-        QString mfg = manufacturerEdit->text().trimmed();
-        QString nm = nameEdit->text().trimmed();
-        if (mfg.isEmpty() || nm.isEmpty()) {
-            manufacturerEdit->setFocus();
-            if (mfg.isEmpty()) showValidationError(manufacturerEdit, manufacturerErrorLabel, "Укажите производителя.");
-            if (nm.isEmpty()) showValidationError(nameEdit, nameErrorLabel, "Укажите наименование.");
-            return;
-        }
-        onAddEquipment();
-    }
+void MainWindow::onEditTableCellClicked(int, int) {
+    // Прямое редактирование ячеек таблицы выполняется автоматически
 }
 
 void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
     if (isPopulatingEditTable || !item) return;
 
     int row = item->row();
-    int lastRow = editTableWidget->rowCount() - 1;
-    if (row >= lastRow) return;
+    if (row < 0 || row >= editTableWidget->rowCount()) return;
 
     QTableWidgetItem* idCell = editTableWidget->item(row, 0);
     if (!idCell) return;
@@ -1323,7 +1297,7 @@ void MainWindow::onRentEquipment() {
     form->setSpacing(12);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
-    QLabel* itemTitle = new QLabel(QString("<b>%1 %2</b> (залог: %3 ₽)")
+    QLabel* itemTitle = new QLabel(QString("<b>%1 %2</b> (залог: %3 Br)")
                                      .arg(QString::fromStdString(item->getManufacturer()).toHtmlEscaped())
                                      .arg(QString::fromStdString(item->getName()).toHtmlEscaped())
                                      .arg(item->getDeposit(), 0, 'f', 2));
@@ -1354,7 +1328,7 @@ void MainWindow::onRentEquipment() {
 
     QLineEdit* phoneInput = nullptr;
     QLabel* phoneError = nullptr;
-    QWidget* phoneBox = makeValidatedField("+7 (999) 123-45-67", "Укажите корректный номер телефона.", phoneInput, phoneError);
+    QWidget* phoneBox = makeValidatedField("+375291234567", "Укажите корректный номер телефона.", phoneInput, phoneError);
 
     QLineEdit* emailInput = nullptr;
     QLabel* emailError = nullptr;
@@ -1381,7 +1355,7 @@ void MainWindow::onRentEquipment() {
     auto updateCostPreview = [item, hoursInput, estCostLabel]() {
         try {
             double cost = item->calculateRentalCost(hoursInput->value());
-            estCostLabel->setText(QString("<b>%1 ₽</b>").arg(cost, 0, 'f', 2));
+            estCostLabel->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
         } catch (...) {
             estCostLabel->setText("—");
         }
@@ -1526,7 +1500,7 @@ void MainWindow::onReturnEquipment() {
                                      .arg(QString::fromStdString(item->getRenterPhone()).toHtmlEscaped())
                                      .arg(QString::fromStdString(item->getRenterEmail()).toHtmlEscaped()));
     clientLbl->setWordWrap(true);
-    QLabel* depositLbl = new QLabel(QString("%1 ₽").arg(item->getDeposit(), 0, 'f', 2));
+    QLabel* depositLbl = new QLabel(QString("%1 Br").arg(item->getDeposit(), 0, 'f', 2));
 
     QSpinBox* hoursSpin = new QSpinBox(&dlg);
     hoursSpin->setRange(1, 500);
@@ -1540,12 +1514,12 @@ void MainWindow::onReturnEquipment() {
     auto refreshCalc = [item, hoursSpin, rentalCostLbl, settlementLbl]() {
         double cost = item->calculateRentalCost(hoursSpin->value());
         double dep = item->getDeposit();
-        rentalCostLbl->setText(QString("<b>%1 ₽</b>").arg(cost, 0, 'f', 2));
+        rentalCostLbl->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
         if (cost > dep) {
-            settlementLbl->setText(QString("<span style='color:#dc2626;font-weight:600;'>К доплате сверх залога: %1 ₽</span>")
+            settlementLbl->setText(QString("<span style='color:#dc2626;font-weight:600;'>К доплате сверх залога: %1 Br</span>")
                                        .arg(cost - dep, 0, 'f', 2));
         } else {
-            settlementLbl->setText(QString("<span style='color:#15803d;font-weight:600;'>Вернуть из залога: %1 ₽</span>")
+            settlementLbl->setText(QString("<span style='color:#15803d;font-weight:600;'>Вернуть из залога: %1 Br</span>")
                                        .arg(dep - cost, 0, 'f', 2));
         }
     };
@@ -1579,16 +1553,16 @@ void MainWindow::onReturnEquipment() {
 
         QString msg = QString("Инвентарь принят.\n"
                               "Фактическое время: %1 ч.\n"
-                              "Стоимость аренды: %2 ₽\n"
-                              "Внесённый залог: %3 ₽\n")
+                              "Стоимость аренды: %2 Br\n"
+                              "Внесённый залог: %3 Br\n")
                           .arg(summary.calculatedHours)
                           .arg(summary.rentalCost, 0, 'f', 2)
                           .arg(summary.deposit, 0, 'f', 2);
 
         if (summary.extraPayment > 0.0) {
-            msg += QString("К доплате сверх залога: %1 ₽").arg(summary.extraPayment, 0, 'f', 2);
+            msg += QString("К доплате сверх залога: %1 Br").arg(summary.extraPayment, 0, 'f', 2);
         } else {
-            msg += QString("Вернуть клиенту из залога: %1 ₽").arg(summary.depositRefund, 0, 'f', 2);
+            msg += QString("Вернуть клиенту из залога: %1 Br").arg(summary.depositRefund, 0, 'f', 2);
         }
 
         QMessageBox::information(this, "Расчёт возврата", msg);
@@ -1642,7 +1616,7 @@ void MainWindow::onShowClientHistory() {
 
     QTableWidget* histTable = new QTableWidget(static_cast<int>(records.size()), 7, &dlg);
     histTable->setHorizontalHeaderLabels({
-        "ID инв.", "Инвентарь", "Выдан", "Возврат", "Часов", "Залог (₽)", "Сумма (₽)"
+        "ID инв.", "Инвентарь", "Выдан", "Возврат", "Часов", "Залог (Br)", "Сумма (Br)"
     });
     histTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     histTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);

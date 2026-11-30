@@ -303,13 +303,13 @@ std::string FileManager::generateTextReport(const RentalManager& manager,
                 << " | Тел.: " << (info.phone.empty() ? "-" : info.phone)
                 << " | Email: " << (info.email.empty() ? "-" : info.email)
                 << " | Прокатов: " << history.size()
-                << " | Сумма: " << std::fixed << std::setprecision(2) << totalSum << " руб.\n";
+                << " | Сумма: " << std::fixed << std::setprecision(2) << totalSum << " Br\n";
 
             for (const auto& r : history) {
                 out << "   * #" << r.equipmentId << " " << r.equipmentTitle
                     << " | С " << r.startTimeStr << " по " << r.endTimeStr
                     << " | " << r.hours << " ч. | "
-                    << std::fixed << std::setprecision(2) << r.rentalCost << " руб."
+                    << std::fixed << std::setprecision(2) << r.rentalCost << " Br"
                     << (r.completed ? " [Завершён]" : " [Активен]") << "\n";
             }
         }
