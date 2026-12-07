@@ -11,12 +11,11 @@
 #include "Tariff.h"
 #include "SportEquipment.h"
 #include "ReturnCalculation.h"
-// #include "RentalException.h"
-// #include "InvalidDataException.h"
 #include "Exceptions.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -26,14 +25,19 @@
 #include <QFileInfo>
 #include <QPixmap>
 #include <QSplitter>
+#include <QScrollArea>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QPainter>
+#include <QPainterPath>
 #include <QRegularExpression>
 #include <QDateTime>
 #include <QCoreApplication>
 #include <QDir>
 #include <algorithm>
+#include <cmath>
+#include <map>
 
 namespace {
 QString russianShortDayName(const QDate& date) {
@@ -48,7 +52,256 @@ QString russianShortDayName(const QDate& date) {
     default:            return "";
     }
 }
+
+// Единая точка настройки цветов категорий для диаграмм.
+// При добавлении новой категории можно задать ей цвет здесь (или сработает запасная палитра).
+QColor colorForCategory(const QString& categoryName, int fallbackIndex = 0) {
+    if (categoryName == "Зимний инвентарь") return QColor("#2563eb");
+    if (categoryName == "Велоспорт")        return QColor("#16a34a");
+    if (categoryName == "Водный инвентарь") return QColor("#0891b2");
+
+    static const QColor palette[] = {
+        QColor("#d97706"),
+        QColor("#7c3aed"),
+        QColor("#db2777"),
+        QColor("#0d9488"),
+        QColor("#4f46e5"),
+        QColor("#65a30d")
+    };
+    constexpr int paletteSize = static_cast<int>(sizeof(palette) / sizeof(palette[0]));
+    return palette[std::abs(fallbackIndex) % paletteSize];
+}
+
+// Порядок месяцев на оси X: от декабря (индекс 0) до ноября (индекс 11).
+int monthToDecToNovIndex(int month1To12) {
+    if (month1To12 == 12) return 0;
+    if (month1To12 >= 1 && month1To12 <= 11) return month1To12;
+    return 0;
+}
+
+const QStringList& decToNovMonthLabels() {
+    static const QStringList labels = {
+        "Дек", "Янв", "Фев", "Мар", "Апр", "Май",
+        "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя"
+    };
+    return labels;
+}
 } // namespace
+
+// --- Виджет круговой диаграммы выручки по категориям ---
+class CategoryPieChartWidget : public QWidget {
+public:
+    struct Slice {
+        QString category;
+        double amount = 0.0;
+        QColor color;
+    };
+
+    explicit CategoryPieChartWidget(QWidget* parent = nullptr)
+        : QWidget(parent) {
+        setMinimumHeight(250);
+    }
+
+    void setSlices(const std::vector<Slice>& newSlices) {
+        slices = newSlices;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        p.fillRect(rect(), QColor("#ffffff"));
+
+        double total = 0.0;
+        for (const auto& s : slices) {
+            if (s.amount > 0.0) total += s.amount;
+        }
+
+        const int pad = 16;
+        const int legendWidth = 230;
+        int availW = std::max(120, width() - pad * 3 - legendWidth);
+        int availH = std::max(120, height() - pad * 2);
+        int diameter = std::min(availW, availH);
+
+        QRect pieRect(pad, height() / 2 - diameter / 2, diameter, diameter);
+
+        if (total <= 0.0) {
+            p.setPen(QColor("#cbd5e1"));
+            p.setBrush(QColor("#f1f5f9"));
+            p.drawEllipse(pieRect);
+
+            p.setPen(QColor("#64748b"));
+            p.drawText(pieRect, Qt::AlignCenter, "Нет завершённых\nвыручек");
+        } else {
+            double startAngleDeg = 90.0;
+            for (const auto& s : slices) {
+                if (s.amount <= 0.0) continue;
+                double spanDeg = -(s.amount / total) * 360.0;
+                p.setPen(QPen(QColor("#ffffff"), 2));
+                p.setBrush(s.color);
+                p.drawPie(pieRect, static_cast<int>(std::round(startAngleDeg * 16.0)),
+                          static_cast<int>(std::round(spanDeg * 16.0)));
+                startAngleDeg += spanDeg;
+            }
+        }
+
+        // Легенда справа от круга
+        int legendX = pieRect.right() + 20;
+        int legendY = pad + 8;
+        QFont titleFont = p.font();
+        titleFont.setBold(true);
+        p.setFont(titleFont);
+        p.setPen(QColor("#0f172a"));
+        p.drawText(legendX, legendY, "Выручка по категориям");
+        legendY += 24;
+
+        QFont itemFont = p.font();
+        itemFont.setBold(false);
+        p.setFont(itemFont);
+
+        for (const auto& s : slices) {
+            if (legendY + 24 > height() - pad) break;
+
+            QRect swatch(legendX, legendY - 11, 14, 14);
+            p.setPen(Qt::NoPen);
+            p.setBrush(s.color);
+            p.drawRoundedRect(swatch, 3, 3);
+
+            double pct = (total > 0.0) ? (s.amount / total * 100.0) : 0.0;
+            QString text = QString("%1 — %2 Br (%3%)")
+                               .arg(s.category)
+                               .arg(s.amount, 0, 'f', 2)
+                               .arg(pct, 0, 'f', 1);
+
+            p.setPen(QColor("#1e293b"));
+            p.drawText(QRect(legendX + 22, legendY - 14, std::max(80, width() - legendX - 28), 20),
+                       Qt::AlignLeft | Qt::AlignVCenter, text);
+            legendY += 24;
+        }
+    }
+
+private:
+    std::vector<Slice> slices;
+};
+
+// --- Виджет графика по месяцам (ось X: Дек .. Ноя, ось Y: выручка) ---
+class MonthlyRevenueChartWidget : public QWidget {
+public:
+    explicit MonthlyRevenueChartWidget(QWidget* parent = nullptr)
+        : QWidget(parent) {
+        monthlyTotals.fill(0.0);
+        setMinimumHeight(280);
+    }
+
+    void setMonthlyTotals(const std::array<double, 12>& totals) {
+        monthlyTotals = totals;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.fillRect(rect(), QColor("#ffffff"));
+
+        const int leftMargin = 72;
+        const int rightMargin = 20;
+        const int topMargin = 24;
+        const int bottomMargin = 42;
+
+        int plotW = std::max(100, width() - leftMargin - rightMargin);
+        int plotH = std::max(100, height() - topMargin - bottomMargin);
+        QRect plotRect(leftMargin, topMargin, plotW, plotH);
+
+        double maxVal = 0.0;
+        for (double v : monthlyTotals) {
+            if (v > maxVal) maxVal = v;
+        }
+        if (maxVal <= 0.0) maxVal = 100.0;
+        maxVal *= 1.15;
+
+        // Горизонтальные линии сетки и подписи оси Y
+        const int gridSteps = 4;
+        QFont smallFont = p.font();
+        smallFont.setPointSize(10);
+        p.setFont(smallFont);
+
+        for (int i = 0; i <= gridSteps; ++i) {
+            double frac = static_cast<double>(i) / gridSteps;
+            int y = plotRect.bottom() - static_cast<int>(std::round(frac * plotH));
+            double axisVal = maxVal * frac;
+
+            p.setPen(QPen(i == 0 ? QColor("#94a3b8") : QColor("#e2e8f0"), 1));
+            p.drawLine(plotRect.left(), y, plotRect.right(), y);
+
+            p.setPen(QColor("#64748b"));
+            p.drawText(QRect(4, y - 10, leftMargin - 10, 20),
+                       Qt::AlignRight | Qt::AlignVCenter,
+                       QString::number(axisVal, 'f', 0));
+        }
+
+        // Ось Y
+        p.setPen(QPen(QColor("#94a3b8"), 1));
+        p.drawLine(plotRect.left(), plotRect.top(), plotRect.left(), plotRect.bottom());
+
+        // 12 месяцев от декабря до ноября
+        const QStringList& labels = decToNovMonthLabels();
+        double stepX = static_cast<double>(plotW) / 12.0;
+
+        QVector<QPointF> points;
+        points.reserve(12);
+
+        for (int i = 0; i < 12; ++i) {
+            double cx = plotRect.left() + (i + 0.5) * stepX;
+            double frac = std::max(0.0, monthlyTotals[i]) / maxVal;
+            double cy = plotRect.bottom() - frac * plotH;
+            points.append(QPointF(cx, cy));
+
+            // Подпись месяца по оси X
+            p.setPen(QColor("#334155"));
+            p.drawText(QRectF(plotRect.left() + i * stepX, plotRect.bottom() + 6, stepX, 24),
+                       Qt::AlignCenter, labels[i]);
+        }
+
+        // Заливка под линией и сама линия графика
+        if (!points.isEmpty()) {
+            QPainterPath areaPath;
+            areaPath.moveTo(points.first().x(), plotRect.bottom());
+            for (const auto& pt : points) {
+                areaPath.lineTo(pt);
+            }
+            areaPath.lineTo(points.last().x(), plotRect.bottom());
+            areaPath.closeSubpath();
+
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(37, 99, 235, 35));
+            p.drawPath(areaPath);
+
+            p.setPen(QPen(QColor("#2563eb"), 2.5));
+            for (int i = 0; i + 1 < points.size(); ++i) {
+                p.drawLine(points[i], points[i + 1]);
+            }
+
+            // Точки и подписи ненулевых значений
+            for (int i = 0; i < points.size(); ++i) {
+                p.setPen(QPen(QColor("#ffffff"), 1.5));
+                p.setBrush(QColor("#2563eb"));
+                p.drawEllipse(points[i], 4.5, 4.5);
+
+                if (monthlyTotals[i] > 0.0) {
+                    p.setPen(QColor("#0f172a"));
+                    p.drawText(QRectF(points[i].x() - stepX * 0.6, points[i].y() - 20, stepX * 1.2, 16),
+                               Qt::AlignCenter, QString::number(monthlyTotals[i], 'f', 0));
+                }
+            }
+        }
+    }
+
+private:
+    std::array<double, 12> monthlyTotals;
+};
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent) {
@@ -82,31 +335,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
     QMainWindow::closeEvent(event);
-}
-
-void MainWindow::onCreateReport() {
-    QString defaultName = QDir(QCoreApplication::applicationDirPath())
-                              .filePath(QString("sportsEq_report_%1.txt")
-                                            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss")));
-    QString fileName = QFileDialog::getSaveFileName(
-        this,
-        "Сохранить текстовый отчёт",
-        defaultName,
-        "Текстовые файлы (*.txt);;Все файлы (*)"
-    );
-    if (fileName.isEmpty()) return;
-
-    try {
-        std::string savedPath = rentalService->createTextReport(fileName.toStdString());
-        refreshLogs();
-        QMessageBox::information(
-            this,
-            "Отчёт создан",
-            QString("Текстовый отчёт успешно сохранён:\n%1").arg(QString::fromStdString(savedPath))
-        );
-    } catch (const std::exception& e) {
-        QMessageBox::critical(this, "Ошибка создания отчёта", e.what());
-    }
 }
 
 void MainWindow::setupUI() {
@@ -164,16 +392,12 @@ void MainWindow::setupUI() {
     navList->addItem("Прокат и каталог");
     navList->addItem("Редактирование и добавление");
     navList->addItem("Календарь аренды");
+    navList->addItem("Финансы");
     navList->addItem("Журнал событий");
     navList->setCurrentRow(0);
-    navList->setFixedHeight(256);
+    navList->setFixedHeight(300);
     sideLayout->addWidget(navList);
-
     sideLayout->addStretch();
-
-    QPushButton* reportBtn = new QPushButton("Создать отчёт");
-    reportBtn->setObjectName("primaryBtn");
-    sideLayout->addWidget(reportBtn);
 
     rootLayout->addWidget(sideMenuFrame);
 
@@ -183,16 +407,19 @@ void MainWindow::setupUI() {
     QWidget* rentalPage = new QWidget();
     QWidget* editPage = new QWidget();
     QWidget* calendarPage = new QWidget();
+    QWidget* financePage = new QWidget();
     QWidget* logPage = new QWidget();
 
     setupRentalPage(rentalPage);
     setupEditPage(editPage);
     setupCalendarPage(calendarPage);
+    setupFinancePage(financePage);
     setupLogPage(logPage);
 
     pagesStack->addWidget(rentalPage);
     pagesStack->addWidget(editPage);
     pagesStack->addWidget(calendarPage);
+    pagesStack->addWidget(financePage);
     pagesStack->addWidget(logPage);
 
     rootLayout->addWidget(pagesStack, 1);
@@ -200,11 +427,117 @@ void MainWindow::setupUI() {
 
     connect(menuToggleBtn, &QPushButton::clicked, this, &MainWindow::onToggleMenu);
     connect(navList, &QListWidget::currentRowChanged, this, &MainWindow::onNavChanged);
-    connect(reportBtn, &QPushButton::clicked, this, &MainWindow::onCreateReport);
 }
 
 void MainWindow::onToggleMenu() {
     sideMenuFrame->setVisible(!sideMenuFrame->isVisible());
+}
+
+
+void MainWindow::refreshFinanceView() {
+    if (!rentalService) return;
+
+    const auto& items = rentalService->getAllEquipment();
+    const auto& rentals = rentalService->getAllRentals();
+
+    // Сопоставляем ID инвентаря с категорией (и собираем все известные категории в порядке появления)
+    std::map<int, QString> equipmentCategoryById;
+    QStringList orderedCategories;
+
+    auto registerCategory = [&orderedCategories](const QString& cat) {
+        if (!cat.isEmpty() && !orderedCategories.contains(cat)) {
+            orderedCategories.append(cat);
+        }
+    };
+
+    for (const auto& item : items) {
+        if (!item) continue;
+        QString cat = QString::fromStdString(item->getCategoryName());
+        equipmentCategoryById[item->getId()] = cat;
+        registerCategory(cat);
+    }
+
+    double completedRevenue = 0.0;
+    double activeRevenue = 0.0;
+    int completedCount = 0;
+
+    std::map<QString, double> revenueByCategory;
+    for (const QString& cat : orderedCategories) {
+        revenueByCategory[cat] = 0.0;
+    }
+
+    std::array<double, 12> monthlyRevenue;
+    monthlyRevenue.fill(0.0);
+
+    finOperationsTable->setRowCount(static_cast<int>(rentals.size()));
+
+    for (size_t i = 0; i < rentals.size(); ++i) {
+        const Rental& r = rentals[i];
+        int row = static_cast<int>(i);
+
+        QString catName = "Прочее";
+        auto itCat = equipmentCategoryById.find(r.getEquipmentId());
+        if (itCat != equipmentCategoryById.end() && !itCat->second.isEmpty()) {
+            catName = itCat->second;
+        }
+        registerCategory(catName);
+
+        double amount = r.getTotalCost();
+        if (r.isCompleted()) {
+            completedRevenue += amount;
+            ++completedCount;
+            revenueByCategory[catName] += amount;
+
+            std::time_t ts = (r.getEndTimestamp() > 0) ? r.getEndTimestamp() : r.getStartTimestamp();
+            if (ts > 0) {
+                QDate dt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(ts)).date();
+                int mIdx = monthToDecToNovIndex(dt.month());
+                monthlyRevenue[mIdx] += amount;
+            }
+        } else {
+            activeRevenue += amount;
+        }
+
+        QDateTime startDt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(r.getStartTimestamp()));
+        QString dateStr = (r.getStartTimestamp() > 0) ? startDt.toString("dd.MM.yyyy") : "—";
+
+        finOperationsTable->setItem(row, 0, new QTableWidgetItem(dateStr));
+        finOperationsTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(r.getEquipmentTitle())));
+        finOperationsTable->setItem(row, 2, new QTableWidgetItem(catName));
+        finOperationsTable->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(r.getClient().getFullName())));
+
+        QTableWidgetItem* stItem = new QTableWidgetItem(r.isCompleted() ? "Завершён" : "В прокате");
+        stItem->setForeground(r.isCompleted() ? QColor("#15803d") : QColor("#d97706"));
+        finOperationsTable->setItem(row, 4, stItem);
+
+        finOperationsTable->setItem(row, 5, new QTableWidgetItem(QString::number(r.getTariff().getDeposit(), 'f', 2)));
+        finOperationsTable->setItem(row, 6, new QTableWidgetItem(QString::number(amount, 'f', 2)));
+    }
+
+    double activeDeposits = 0.0;
+    for (const auto& item : items) {
+        if (item && item->isRented()) {
+            activeDeposits += item->getDeposit();
+        }
+    }
+
+    finCompletedRevenueLabel->setText(QString("%1 Br").arg(completedRevenue, 0, 'f', 2));
+    finActiveRevenueLabel->setText(QString("%1 Br").arg(activeRevenue, 0, 'f', 2));
+    finActiveDepositsLabel->setText(QString("%1 Br").arg(activeDeposits, 0, 'f', 2));
+    finCompletedCountLabel->setText(QString::number(completedCount));
+
+    std::vector<CategoryPieChartWidget::Slice> slices;
+    slices.reserve(static_cast<size_t>(orderedCategories.size()));
+    for (int idx = 0; idx < orderedCategories.size(); ++idx) {
+        const QString& cat = orderedCategories[idx];
+        slices.push_back(CategoryPieChartWidget::Slice{
+            cat,
+            revenueByCategory[cat],
+            colorForCategory(cat, idx)
+        });
+    }
+    finPieChart->setSlices(slices);
+    finMonthlyChart->setMonthlyTotals(monthlyRevenue);
 }
 
 void MainWindow::setupRentalPage(QWidget* page) {
@@ -811,6 +1144,8 @@ void MainWindow::onNavChanged(int index) {
     } else if (index == 2) {
         refreshCalendarTable();
     } else if (index == 3) {
+        refreshFinanceView();
+    } else if (index == 4) {
         refreshLogs();
     }
 }
@@ -819,6 +1154,7 @@ void MainWindow::refreshAllViews() {
     refreshRentalTable();
     refreshEditTable();
     refreshCalendarTable();
+    refreshFinanceView();
     refreshLogs();
 }
 
@@ -2048,4 +2384,323 @@ void MainWindow::onCalendarCellClicked(int row, int column) {
     });
 
     dlg.exec();
+}
+void MainWindow::setupFinancePage(QWidget* page) {
+    QVBoxLayout* outerLay = new QVBoxLayout(page);
+    outerLay->setContentsMargins(0, 0, 0, 0);
+    outerLay->setSpacing(0);
+
+    QScrollArea* scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    QWidget* contentWidget = new QWidget();
+    QVBoxLayout* mainLay = new QVBoxLayout(contentWidget);
+    mainLay->setContentsMargins(2, 2, 8, 12);
+    mainLay->setSpacing(12);
+
+    // Верхняя панель раздела
+    QFrame* topBar = new QFrame();
+    topBar->setObjectName("topPanel");
+    QHBoxLayout* topLay = new QHBoxLayout(topBar);
+    topLay->setContentsMargins(14, 10, 14, 10);
+    topLay->setSpacing(8);
+
+    QLabel* titleLbl = new QLabel("Финансы и аналитика");
+    titleLbl->setStyleSheet("font-size: 16px; font-weight: 700; color: #0f172a;");
+
+    QPushButton* refreshFinBtn = new QPushButton("Обновить");
+    refreshFinBtn->setObjectName("secondaryBtn");
+
+    QPushButton* comparePrevMonthBtn = new QPushButton("Сравнить с прошлым месяцем");
+    comparePrevMonthBtn->setObjectName("secondaryBtn");
+
+    QPushButton* createReportFinBtn = new QPushButton("Создать отчёт");
+    createReportFinBtn->setObjectName("primaryBtn");
+
+    topLay->addWidget(titleLbl);
+    topLay->addStretch();
+    topLay->addWidget(refreshFinBtn);
+    topLay->addWidget(comparePrevMonthBtn);
+    topLay->addWidget(createReportFinBtn);
+    mainLay->addWidget(topBar);
+
+    // Карточки ключевых метрик
+    QGridLayout* kpiGrid = new QGridLayout();
+    kpiGrid->setSpacing(10);
+
+    auto makeKpiCard = [](const QString& caption, QLabel*& outValueLbl) -> QFrame* {
+        QFrame* card = new QFrame();
+        card->setObjectName("cardPanel");
+        QVBoxLayout* lay = new QVBoxLayout(card);
+        lay->setContentsMargins(14, 12, 14, 12);
+        lay->setSpacing(4);
+
+        QLabel* cap = new QLabel(caption);
+        cap->setObjectName("mutedLabel");
+
+        outValueLbl = new QLabel("0.00 Br");
+        outValueLbl->setStyleSheet("font-size: 18px; font-weight: 700; color: #0f172a;");
+
+        lay->addWidget(cap);
+        lay->addWidget(outValueLbl);
+        return card;
+    };
+
+    kpiGrid->addWidget(makeKpiCard("Выручка (завершённые прокаты)", finCompletedRevenueLabel), 0, 0);
+    kpiGrid->addWidget(makeKpiCard("План в активном прокате", finActiveRevenueLabel), 0, 1);
+    kpiGrid->addWidget(makeKpiCard("Залоги на руках", finActiveDepositsLabel), 0, 2);
+    kpiGrid->addWidget(makeKpiCard("Завершённых операций", finCompletedCountLabel), 0, 3);
+    mainLay->addLayout(kpiGrid);
+
+    // Диаграммы: круговая по категориям + помесячный график (Дек — Ноя)
+    QHBoxLayout* chartsLay = new QHBoxLayout();
+    chartsLay->setSpacing(12);
+
+    QGroupBox* pieGroup = new QGroupBox("Структура выручки по категориям");
+    QVBoxLayout* pieLay = new QVBoxLayout(pieGroup);
+    pieLay->setContentsMargins(10, 12, 10, 10);
+    finPieChart = new CategoryPieChartWidget();
+    pieLay->addWidget(finPieChart);
+
+    QGroupBox* monthlyGroup = new QGroupBox("Выручка по месяцам (Декабрь — Ноябрь)");
+    QVBoxLayout* monthlyLay = new QVBoxLayout(monthlyGroup);
+    monthlyLay->setContentsMargins(10, 12, 10, 10);
+    finMonthlyChart = new MonthlyRevenueChartWidget();
+    monthlyLay->addWidget(finMonthlyChart);
+
+    chartsLay->addWidget(pieGroup, 1);
+    chartsLay->addWidget(monthlyGroup, 1);
+    mainLay->addLayout(chartsLay);
+
+    // Таблица финансовых операций
+    QGroupBox* opsGroup = new QGroupBox("Финансовые операции по прокатам");
+    QVBoxLayout* opsLay = new QVBoxLayout(opsGroup);
+    opsLay->setContentsMargins(10, 12, 10, 10);
+
+    finOperationsTable = new QTableWidget(0, 7);
+    finOperationsTable->setHorizontalHeaderLabels({
+        "Дата", "Инвентарь", "Категория", "Клиент", "Статус", "Залог (Br)", "Сумма (Br)"
+    });
+    finOperationsTable->setAlternatingRowColors(true);
+    finOperationsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    finOperationsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    finOperationsTable->verticalHeader()->setVisible(false);
+    finOperationsTable->verticalHeader()->setDefaultSectionSize(30);
+    finOperationsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    finOperationsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    finOperationsTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    finOperationsTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    finOperationsTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    finOperationsTable->setMinimumHeight(240);
+
+    opsLay->addWidget(finOperationsTable);
+    mainLay->addWidget(opsGroup);
+
+    scrollArea->setWidget(contentWidget);
+    outerLay->addWidget(scrollArea);
+
+    connect(refreshFinBtn, &QPushButton::clicked, this, &MainWindow::refreshFinanceView);
+    connect(comparePrevMonthBtn, &QPushButton::clicked, this, &MainWindow::onCompareWithPreviousMonth);
+    connect(createReportFinBtn, &QPushButton::clicked, this, &MainWindow::onCreateReport);
+}
+
+void MainWindow::onCompareWithPreviousMonth() {
+    if (!rentalService) return;
+
+    QDate today = QDate::currentDate();
+    QDate curMonthStart(today.year(), today.month(), 1);
+    QDate prevMonthStart = curMonthStart.addMonths(-1);
+
+    int curYear = curMonthStart.year();
+    int curMonth = curMonthStart.month();
+    int prevYear = prevMonthStart.year();
+    int prevMonth = prevMonthStart.month();
+
+    std::map<int, QString> equipmentCategoryById;
+    QStringList categories;
+    auto registerCat = [&categories](const QString& c) {
+        if (!c.isEmpty() && !categories.contains(c)) {
+            categories.append(c);
+        }
+    };
+
+    for (const auto& item : rentalService->getAllEquipment()) {
+        if (!item) continue;
+        QString cat = QString::fromStdString(item->getCategoryName());
+        equipmentCategoryById[item->getId()] = cat;
+        registerCat(cat);
+    }
+
+    double curRevenue = 0.0;
+    double prevRevenue = 0.0;
+    int curCount = 0;
+    int prevCount = 0;
+
+    std::map<QString, double> curByCat;
+    std::map<QString, double> prevByCat;
+    for (const QString& c : categories) {
+        curByCat[c] = 0.0;
+        prevByCat[c] = 0.0;
+    }
+
+    for (const auto& r : rentalService->getAllRentals()) {
+        if (!r.isCompleted()) continue;
+
+        std::time_t ts = (r.getEndTimestamp() > 0) ? r.getEndTimestamp() : r.getStartTimestamp();
+        if (ts <= 0) continue;
+
+        QDate dt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(ts)).date();
+        QString catName = "Прочее";
+        auto it = equipmentCategoryById.find(r.getEquipmentId());
+        if (it != equipmentCategoryById.end() && !it->second.isEmpty()) {
+            catName = it->second;
+        }
+        registerCat(catName);
+
+        double amount = r.getTotalCost();
+        if (dt.year() == curYear && dt.month() == curMonth) {
+            curRevenue += amount;
+            ++curCount;
+            curByCat[catName] += amount;
+        } else if (dt.year() == prevYear && dt.month() == prevMonth) {
+            prevRevenue += amount;
+            ++prevCount;
+            prevByCat[catName] += amount;
+        }
+    }
+
+    double diffRevenue = curRevenue - prevRevenue;
+    QString diffText;
+    QString diffColor;
+    if (diffRevenue > 0.005) {
+        diffColor = "#15803d";
+        if (prevRevenue > 0.005) {
+            double pct = (diffRevenue / prevRevenue) * 100.0;
+            diffText = QString("+%1 Br (+%2%)").arg(diffRevenue, 0, 'f', 2).arg(pct, 0, 'f', 1);
+        } else {
+            diffText = QString("+%1 Br (новый рост)").arg(diffRevenue, 0, 'f', 2);
+        }
+    } else if (diffRevenue < -0.005) {
+        diffColor = "#dc2626";
+        if (prevRevenue > 0.005) {
+            double pct = (std::abs(diffRevenue) / prevRevenue) * 100.0;
+            diffText = QString("%1 Br (-%2%)").arg(diffRevenue, 0, 'f', 2).arg(pct, 0, 'f', 1);
+        } else {
+            diffText = QString("%1 Br").arg(diffRevenue, 0, 'f', 2);
+        }
+    } else {
+        diffColor = "#475569";
+        diffText = "0.00 Br (0.0%)";
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Сравнение с прошлым месяцем");
+    dlg.resize(680, 440);
+    dlg.setMinimumSize(560, 360);
+    dlg.setStyleSheet(R"(
+        QDialog { background-color: #f8fafc; }
+        QFrame#summaryCard {
+            background-color: #ffffff;
+            border: 1px solid #dbe2ea;
+            border-radius: 8px;
+        }
+        QTableWidget {
+            background-color: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+        }
+    )");
+
+    QVBoxLayout* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(12);
+
+    QFrame* summaryCard = new QFrame(&dlg);
+    summaryCard->setObjectName("summaryCard");
+    QGridLayout* grid = new QGridLayout(summaryCard);
+    grid->setContentsMargins(14, 12, 14, 12);
+    grid->setSpacing(8);
+
+    QString curTitle = QString("Текущий месяц (%1)").arg(curMonthStart.toString("MM.yyyy"));
+    QString prevTitle = QString("Прошлый месяц (%1)").arg(prevMonthStart.toString("MM.yyyy"));
+
+    grid->addWidget(new QLabel(QString("<b>%1:</b>").arg(curTitle.toHtmlEscaped())), 0, 0);
+    grid->addWidget(new QLabel(QString("<b>%1 Br</b> (%2 завершённых)").arg(curRevenue, 0, 'f', 2).arg(curCount)), 0, 1);
+
+    grid->addWidget(new QLabel(QString("<b>%1:</b>").arg(prevTitle.toHtmlEscaped())), 1, 0);
+    grid->addWidget(new QLabel(QString("<b>%1 Br</b> (%2 завершённых)").arg(prevRevenue, 0, 'f', 2).arg(prevCount)), 1, 1);
+
+    QLabel* diffLbl = new QLabel(QString("<span style='color:%1; font-weight:700;'>%2</span>")
+                                   .arg(diffColor, diffText.toHtmlEscaped()));
+    grid->addWidget(new QLabel("<b>Изменение выручки:</b>"), 2, 0);
+    grid->addWidget(diffLbl, 2, 1);
+
+    lay->addWidget(summaryCard);
+
+    QTableWidget* cmpTable = new QTableWidget(static_cast<int>(categories.size()), 4, &dlg);
+    cmpTable->setHorizontalHeaderLabels({
+        "Категория",
+        curMonthStart.toString("MM.yyyy") + " (Br)",
+        prevMonthStart.toString("MM.yyyy") + " (Br)",
+        "Разница (Br)"
+    });
+    cmpTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    cmpTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    cmpTable->setAlternatingRowColors(true);
+    cmpTable->verticalHeader()->setVisible(false);
+
+    for (int i = 0; i < categories.size(); ++i) {
+        const QString& cat = categories[i];
+        double cVal = curByCat[cat];
+        double pVal = prevByCat[cat];
+        double dVal = cVal - pVal;
+
+        cmpTable->setItem(i, 0, new QTableWidgetItem(cat));
+        cmpTable->setItem(i, 1, new QTableWidgetItem(QString::number(cVal, 'f', 2)));
+        cmpTable->setItem(i, 2, new QTableWidgetItem(QString::number(pVal, 'f', 2)));
+
+        QString dStr = (dVal > 0.005)
+            ? QString("+%1").arg(dVal, 0, 'f', 2)
+            : QString::number(dVal, 'f', 2);
+        QTableWidgetItem* dItem = new QTableWidgetItem(dStr);
+        if (dVal > 0.005) dItem->setForeground(QColor("#15803d"));
+        else if (dVal < -0.005) dItem->setForeground(QColor("#dc2626"));
+        cmpTable->setItem(i, 3, dItem);
+    }
+
+    lay->addWidget(cmpTable, 1);
+
+    QPushButton* closeBtn = new QPushButton("Закрыть", &dlg);
+    closeBtn->setObjectName("primaryBtn");
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    lay->addWidget(closeBtn, 0, Qt::AlignRight);
+
+    dlg.exec();
+}
+void MainWindow::onCreateReport() {
+    QString defaultName = QDir(QCoreApplication::applicationDirPath())
+                              .filePath(QString("sportsEq_report_%1.txt")
+                                            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss")));
+    QString fileName = QFileDialog::getSaveFileName(
+        this,
+        "Сохранить текстовый отчёт",
+        defaultName,
+        "Текстовые файлы (*.txt);;Все файлы (*)"
+    );
+    if (fileName.isEmpty()) return;
+
+    try {
+        std::string savedPath = rentalService->createTextReport(fileName.toStdString());
+        refreshLogs();
+        QMessageBox::information(
+            this,
+            "Отчёт создан",
+            QString("Текстовый отчёт успешно сохранён:\n%1").arg(QString::fromStdString(savedPath))
+        );
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, "Ошибка создания отчёта", e.what());
+    }
 }

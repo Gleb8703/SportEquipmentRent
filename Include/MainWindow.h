@@ -17,7 +17,12 @@
 #include <QDate>
 #include <QCloseEvent>
 #include <memory>
+#include <vector>
+#include <utility>
 #include "RentalService.h"
+
+class CategoryPieChartWidget;
+class MonthlyRevenueChartWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -49,6 +54,7 @@ private slots:
     void onJumpCalendarToday();
     void onCalendarCellClicked(int row, int column);
     void onViewOrAddEquipmentImage(int equipmentId);
+    void onCompareWithPreviousMonth();
 
 private:
     std::shared_ptr<RentalService> rentalService;
@@ -97,13 +103,23 @@ private:
     QLabel* calPeriodLabel;
     QTableWidget* calendarTable;
 
-    // --- Страница 3: Журнал событий ---
+    // --- Страница 3: Финансы ---
+    QLabel* finCompletedRevenueLabel;
+    QLabel* finActiveRevenueLabel;
+    QLabel* finActiveDepositsLabel;
+    QLabel* finCompletedCountLabel;
+    CategoryPieChartWidget* finPieChart;
+    MonthlyRevenueChartWidget* finMonthlyChart;
+    QTableWidget* finOperationsTable;
+
+    // --- Страница 4: Журнал событий ---
     QTextEdit* logTextEdit;
 
     void setupUI();
     void setupRentalPage(QWidget* page);
     void setupEditPage(QWidget* page);
     void setupCalendarPage(QWidget* page);
+    void setupFinancePage(QWidget* page);
     void setupLogPage(QWidget* page);
     void applyStylesheet();
 
@@ -111,6 +127,7 @@ private:
     void refreshRentalTable();
     void refreshEditTable();
     void refreshCalendarTable();
+    void refreshFinanceView();
     void refreshLogs();
 
     void clearValidationError(QLineEdit* edit, QLabel* errorLabel);
