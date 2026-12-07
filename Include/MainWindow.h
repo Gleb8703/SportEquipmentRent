@@ -16,8 +16,8 @@
 #include <QFrame>
 #include <QDate>
 #include <QCloseEvent>
-#include "RentalManager.h"
-#include "FileManager.h"
+#include <memory>
+#include "RentalService.h"
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -33,6 +33,7 @@ private slots:
     void onToggleMenu();
     void onNavChanged(int index);
     void onCategoryChanged(int index);
+    void onChooseNewEquipmentImage();
     void onAddEquipment();
     void onRemoveEquipment();
     void onRentEquipment();
@@ -46,13 +47,13 @@ private slots:
     void onEditTableCellClicked(int row, int column);
     void onShiftCalendarDays(int deltaDays);
     void onJumpCalendarToday();
+    void onCalendarCellClicked(int row, int column);
+    void onViewOrAddEquipmentImage(int equipmentId);
 
 private:
-    RentalManager manager;
-    FileManager fileManager;
+    std::shared_ptr<RentalService> rentalService;
     bool sortAscending = true;
     bool isPopulatingEditTable = false;
-    size_t lastFlushedLogCount = 0;
 
     // Кнопка открытия/скрытия меню и боковая панель
     QPushButton* menuToggleBtn;
@@ -60,7 +61,7 @@ private:
     QListWidget* navList;
     QStackedWidget* pagesStack;
 
-    // --- Страница 1: Прокат и каталог ---
+    // --- Страница 0: Прокат и каталог ---
     QLineEdit* searchEdit;
     QComboBox* filterStatusCombo;
     QComboBox* filterCategoryCombo;
@@ -70,9 +71,8 @@ private:
     QPushButton* rentBtn;
     QPushButton* returnBtn;
     QPushButton* removeBtn;
-    QTextEdit* logTextEdit;
 
-    // --- Страница 2: Редактирование и добавление ---
+    // --- Страница 1: Редактирование и добавление ---
     QTableWidget* editTableWidget;
     QLabel* editHintLabel;
     QComboBox* categoryCombo;
@@ -86,8 +86,10 @@ private:
     QSpinBox* winterSizeSpin;
     QComboBox* cyclingMaterialCombo;
     QCheckBox* waterJacketCheck;
+    QString pendingNewImagePath;
+    QLabel* newImageNameLabel;
 
-    // --- Страница 3: Календарь аренды ---
+    // --- Страница 2: Календарь аренды ---
     QDate calendarStartDate;
     int calendarDaysCount = 14;
     QComboBox* calCategoryCombo;
@@ -95,15 +97,15 @@ private:
     QLabel* calPeriodLabel;
     QTableWidget* calendarTable;
 
+    // --- Страница 3: Журнал событий ---
+    QTextEdit* logTextEdit;
+
     void setupUI();
     void setupRentalPage(QWidget* page);
     void setupEditPage(QWidget* page);
     void setupCalendarPage(QWidget* page);
+    void setupLogPage(QWidget* page);
     void applyStylesheet();
-    void populateInitialData();
-    void loadPersistentState();
-    void savePersistentState(bool showErrorPopup);
-    void flushNewLogsToFile();
 
     void refreshAllViews();
     void refreshRentalTable();
@@ -116,6 +118,10 @@ private:
     void updateSelectionActions();
     int getSelectedEquipmentId(QTableWidget* targetTable = nullptr) const;
     QString getSelectedRenterName() const;
+
+    QWidget* createRowImageButtonWidget(int equipmentId, bool hasImage);
+    void openImageViewerDialog(int equipmentId, const QString& filePath);
+    QString promptSelectImageFile(const QString& title);
 };
 
 #endif // MAINWINDOW_H

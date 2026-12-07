@@ -1,4 +1,20 @@
 #include "MainWindow.h"
+#include "EquipmentRepository.h"
+#include "RentalRepository.h"
+#include "FileStateStorage.h"
+#include "TextReportGenerator.h"
+#include "FileLogWriter.h"
+#include "WinterCategory.h"
+#include "CyclingCategory.h"
+#include "WaterCategory.h"
+#include "Client.h"
+#include "Tariff.h"
+#include "SportEquipment.h"
+#include "ReturnCalculation.h"
+// #include "RentalException.h"
+// #include "InvalidDataException.h"
+#include "Exceptions.h"
+
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGroupBox>
@@ -7,12 +23,16 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QPixmap>
 #include <QSplitter>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QRegularExpression>
 #include <QDateTime>
+#include <QCoreApplication>
+#include <QDir>
 #include <algorithm>
 
 namespace {
@@ -31,67 +51,43 @@ QString russianShortDayName(const QDate& date) {
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent),
-      fileManager("sportsEq_state.txt", "sportsEq_log.txt") {
+    : QMainWindow(parent) {
+    QDir appDir(QCoreApplication::applicationDirPath());
+    std::string statePath = appDir.filePath("sportsEq_state.txt").toStdString();
+    std::string logPath = appDir.filePath("sportsEq_log.txt").toStdString();
+
+    auto eqRepo = std::make_shared<EquipmentRepository>();
+    auto rRepo = std::make_shared<RentalRepository>();
+    auto storage = std::make_shared<FileStateStorage>(statePath);
+    auto reportGen = std::make_shared<TextReportGenerator>();
+    auto logWriter = std::make_shared<FileLogWriter>(logPath);
+
+    rentalService = std::make_shared<RentalService>(eqRepo, rRepo, storage, reportGen, logWriter);
+    rentalService->initializeOrLoad();
+
     calendarStartDate = QDate::currentDate().addDays(-2);
     setupUI();
     applyStylesheet();
-    loadPersistentState();
     refreshAllViews();
     updateSelectionActions();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    flushNewLogsToFile();
-    savePersistentState(false);
-    fileManager.appendLog(QString("Приложение закрыто."));
+    if (rentalService) {
+        try {
+            rentalService->saveState();
+            rentalService->recordSystemMessage("Приложение закрыто.");
+        } catch (...) {
+            // Игнорируем ошибки при закрытии окна
+        }
+    }
     QMainWindow::closeEvent(event);
 }
 
-void MainWindow::loadPersistentState() {
-    if (!fileManager.stateFileExists()) {
-        populateInitialData();
-        flushNewLogsToFile();
-        fileManager.appendLog(QString("Первый запуск программы: создан стартовый каталог инвентаря."));
-        savePersistentState(false);
-        return;
-    }
-
-    try {
-        PersistedState st = fileManager.loadState();
-        manager.restoreState(st);
-        fileManager.appendLog(QString("Состояние программы загружено при запуске."));
-    } catch (const std::exception& e) {
-        populateInitialData();
-        flushNewLogsToFile();
-        fileManager.appendLog(QString("Ошибка загрузки состояния, использован стартовый каталог: %1").arg(e.what()));
-    }
-}
-
-void MainWindow::savePersistentState(bool showErrorPopup) {
-    try {
-        fileManager.saveState(manager.exportState());
-    } catch (const std::exception& e) {
-        fileManager.appendLog(QString("Ошибка сохранения состояния: %1").arg(e.what()));
-        if (showErrorPopup) {
-            QMessageBox::critical(this, "Ошибка сохранения", e.what());
-        }
-    }
-}
-
-void MainWindow::flushNewLogsToFile() {
-    const auto& records = manager.getLogger().getRecords();
-    while (lastFlushedLogCount < records.size()) {
-        const auto& entry = records[lastFlushedLogCount];
-        fileManager.appendLog(entry.second);
-        ++lastFlushedLogCount;
-    }
-}
-
 void MainWindow::onCreateReport() {
-    flushNewLogsToFile();
-    QString defaultName = QString("sportsEq_report_%1.txt")
-                              .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+    QString defaultName = QDir(QCoreApplication::applicationDirPath())
+                              .filePath(QString("sportsEq_report_%1.txt")
+                                            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss")));
     QString fileName = QFileDialog::getSaveFileName(
         this,
         "Сохранить текстовый отчёт",
@@ -101,7 +97,8 @@ void MainWindow::onCreateReport() {
     if (fileName.isEmpty()) return;
 
     try {
-        std::string savedPath = fileManager.generateTextReport(manager, fileName.toStdString());
+        std::string savedPath = rentalService->createTextReport(fileName.toStdString());
+        refreshLogs();
         QMessageBox::information(
             this,
             "Отчёт создан",
@@ -124,7 +121,6 @@ void MainWindow::setupUI() {
     outerLayout->setContentsMargins(0, 0, 0, 0);
     outerLayout->setSpacing(0);
 
-    // --- Верхняя полоса с кнопкой меню (☰) в левом верхнем углу ---
     QFrame* topHeaderBar = new QFrame();
     topHeaderBar->setObjectName("topHeaderBar");
     topHeaderBar->setFixedHeight(46);
@@ -147,14 +143,13 @@ void MainWindow::setupUI() {
 
     outerLayout->addWidget(topHeaderBar);
 
-    // --- Рабочая зона: боковое меню + страницы ---
     QHBoxLayout* rootLayout = new QHBoxLayout();
     rootLayout->setContentsMargins(0, 0, 0, 0);
     rootLayout->setSpacing(0);
 
     sideMenuFrame = new QFrame();
     sideMenuFrame->setObjectName("sideMenuFrame");
-    sideMenuFrame->setFixedWidth(240);
+    sideMenuFrame->setFixedWidth(250);
 
     QVBoxLayout* sideLayout = new QVBoxLayout(sideMenuFrame);
     sideLayout->setContentsMargins(10, 12, 10, 14);
@@ -169,8 +164,9 @@ void MainWindow::setupUI() {
     navList->addItem("Прокат и каталог");
     navList->addItem("Редактирование и добавление");
     navList->addItem("Календарь аренды");
+    navList->addItem("Журнал событий");
     navList->setCurrentRow(0);
-    navList->setFixedHeight(148);
+    navList->setFixedHeight(256);
     sideLayout->addWidget(navList);
 
     sideLayout->addStretch();
@@ -187,14 +183,17 @@ void MainWindow::setupUI() {
     QWidget* rentalPage = new QWidget();
     QWidget* editPage = new QWidget();
     QWidget* calendarPage = new QWidget();
+    QWidget* logPage = new QWidget();
 
     setupRentalPage(rentalPage);
     setupEditPage(editPage);
     setupCalendarPage(calendarPage);
+    setupLogPage(logPage);
 
     pagesStack->addWidget(rentalPage);
     pagesStack->addWidget(editPage);
     pagesStack->addWidget(calendarPage);
+    pagesStack->addWidget(logPage);
 
     rootLayout->addWidget(pagesStack, 1);
     outerLayout->addLayout(rootLayout, 1);
@@ -257,10 +256,10 @@ void MainWindow::setupRentalPage(QWidget* page) {
     QVBoxLayout* tableLayout = new QVBoxLayout(tableGroup);
     tableLayout->setContentsMargins(10, 12, 10, 10);
 
-    tableWidget = new QTableWidget(0, 10);
+    tableWidget = new QTableWidget(0, 11);
     tableWidget->setHorizontalHeaderLabels({
         "ID", "Категория", "Производитель", "Наименование", "Тариф (Br/ч)", "Залог (Br)",
-        "Характеристики", "Статус", "Арендатор", "Выдан"
+        "Характеристики", "Статус", "Арендатор", "Выдан", "Фото"
     });
     tableWidget->setAlternatingRowColors(true);
     tableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -268,7 +267,7 @@ void MainWindow::setupRentalPage(QWidget* page) {
     tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tableWidget->setSortingEnabled(false);
     tableWidget->verticalHeader()->setVisible(false);
-    tableWidget->verticalHeader()->setDefaultSectionSize(32);
+    tableWidget->verticalHeader()->setDefaultSectionSize(34);
 
     QHeaderView* header = tableWidget->horizontalHeader();
     header->setStretchLastSection(false);
@@ -282,6 +281,7 @@ void MainWindow::setupRentalPage(QWidget* page) {
     header->setSectionResizeMode(7, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(8, QHeaderView::Interactive);
     header->setSectionResizeMode(9, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(10, QHeaderView::ResizeToContents);
     tableWidget->setColumnWidth(8, 165);
 
     tableLayout->addWidget(tableWidget);
@@ -326,20 +326,7 @@ void MainWindow::setupRentalPage(QWidget* page) {
     splitter->setStretchFactor(0, 4);
     splitter->setStretchFactor(1, 1);
 
-    mainLayout->addWidget(splitter, 3);
-
-    QGroupBox* logGroup = new QGroupBox("Журнал событий");
-    QVBoxLayout* logLayout = new QVBoxLayout(logGroup);
-    logLayout->setContentsMargins(10, 12, 10, 10);
-    logLayout->setSpacing(6);
-
-    logTextEdit = new QTextEdit();
-    logTextEdit->setReadOnly(true);
-    logTextEdit->setMinimumHeight(105);
-    logTextEdit->setMaximumHeight(145);
-
-    logLayout->addWidget(logTextEdit);
-    mainLayout->addWidget(logGroup, 1);
+    mainLayout->addWidget(splitter, 1);
 
     connect(removeBtn, &QPushButton::clicked, this, &MainWindow::onRemoveEquipment);
     connect(rentBtn, &QPushButton::clicked, this, &MainWindow::onRentEquipment);
@@ -351,6 +338,48 @@ void MainWindow::setupRentalPage(QWidget* page) {
     connect(filterCategoryCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
     connect(resetFilterBtn, &QPushButton::clicked, this, &MainWindow::onResetFilters);
     connect(tableWidget, &QTableWidget::itemSelectionChanged, this, &MainWindow::updateSelectionActions);
+}
+
+void MainWindow::setupLogPage(QWidget* page) {
+    QVBoxLayout* mainLay = new QVBoxLayout(page);
+    mainLay->setContentsMargins(0, 0, 0, 0);
+    mainLay->setSpacing(10);
+
+    QFrame* topBar = new QFrame();
+    topBar->setObjectName("topPanel");
+    QHBoxLayout* topLay = new QHBoxLayout(topBar);
+    topLay->setContentsMargins(12, 10, 12, 10);
+    topLay->setSpacing(10);
+
+    QLabel* titleLbl = new QLabel("Журнал событий");
+    titleLbl->setStyleSheet("font-size: 16px; font-weight: 700; color: #0f172a;");
+
+    QPushButton* refreshBtn = new QPushButton("Обновить");
+    refreshBtn->setObjectName("secondaryBtn");
+
+    QPushButton* exportReportBtn = new QPushButton("Сохранить в отчёт");
+    exportReportBtn->setObjectName("primaryBtn");
+
+    topLay->addWidget(titleLbl);
+    topLay->addStretch();
+    topLay->addWidget(refreshBtn);
+    topLay->addWidget(exportReportBtn);
+
+    mainLay->addWidget(topBar);
+
+    QGroupBox* logGroup = new QGroupBox("История операций");
+    QVBoxLayout* logLay = new QVBoxLayout(logGroup);
+    logLay->setContentsMargins(10, 12, 10, 10);
+
+    logTextEdit = new QTextEdit();
+    logTextEdit->setReadOnly(true);
+    logTextEdit->setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 13px;");
+
+    logLay->addWidget(logTextEdit);
+    mainLay->addWidget(logGroup, 1);
+
+    connect(refreshBtn, &QPushButton::clicked, this, &MainWindow::refreshLogs);
+    connect(exportReportBtn, &QPushButton::clicked, this, &MainWindow::onCreateReport);
 }
 
 void MainWindow::setupEditPage(QWidget* page) {
@@ -366,16 +395,16 @@ void MainWindow::setupEditPage(QWidget* page) {
     tableLay->setContentsMargins(10, 12, 10, 10);
     tableLay->setSpacing(6);
 
-    editTableWidget = new QTableWidget(0, 7);
+    editTableWidget = new QTableWidget(0, 8);
     editTableWidget->setHorizontalHeaderLabels({
-        "ID", "Категория", "Производитель", "Наименование", "Тариф (Br/ч)", "Залог (Br)", "Характеристики"
+        "ID", "Категория", "Производитель", "Наименование", "Тариф (Br/ч)", "Залог (Br)", "Характеристики", "Фото"
     });
     editTableWidget->setAlternatingRowColors(true);
     editTableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
     editTableWidget->setSelectionMode(QAbstractItemView::SingleSelection);
     editTableWidget->setEditTriggers(QAbstractItemView::CurrentChanged | QAbstractItemView::DoubleClicked | QAbstractItemView::SelectedClicked);
     editTableWidget->verticalHeader()->setVisible(false);
-    editTableWidget->verticalHeader()->setDefaultSectionSize(34);
+    editTableWidget->verticalHeader()->setDefaultSectionSize(36);
 
     QHeaderView* hdr = editTableWidget->horizontalHeader();
     hdr->setStretchLastSection(false);
@@ -386,6 +415,7 @@ void MainWindow::setupEditPage(QWidget* page) {
     hdr->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     hdr->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     hdr->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    hdr->setSectionResizeMode(7, QHeaderView::ResizeToContents);
 
     editHintLabel = new QLabel("Совет: нажмите на ячейку любой позиции, чтобы изменить значение. Новые позиции добавляются через форму справа.");
     editHintLabel->setObjectName("mutedLabel");
@@ -476,6 +506,21 @@ void MainWindow::setupEditPage(QWidget* page) {
     specificStack->addWidget(waterJacketCheck);
     specificStack->setFixedHeight(cyclingMaterialCombo->sizeHint().height());
 
+    QWidget* imagePickerBox = new QWidget();
+    QHBoxLayout* imgLay = new QHBoxLayout(imagePickerBox);
+    imgLay->setContentsMargins(0, 0, 0, 0);
+    imgLay->setSpacing(6);
+
+    QPushButton* pickImgBtn = new QPushButton("Выбрать фото");
+    pickImgBtn->setObjectName("secondaryBtn");
+
+    newImageNameLabel = new QLabel("Не выбрано");
+    newImageNameLabel->setObjectName("mutedLabel");
+    newImageNameLabel->setWordWrap(true);
+
+    imgLay->addWidget(pickImgBtn);
+    imgLay->addWidget(newImageNameLabel, 1);
+
     QPushButton* addBtn = new QPushButton("Добавить в каталог");
     addBtn->setObjectName("successBtn");
 
@@ -485,6 +530,7 @@ void MainWindow::setupEditPage(QWidget* page) {
     formLayout->addRow("Тариф:", rateSpin);
     formLayout->addRow("Залог:", depositSpin);
     formLayout->addRow("Параметр:", specificStack);
+    formLayout->addRow("Изображение:", imagePickerBox);
     formLayout->addRow(addBtn);
 
     addSideLay->addWidget(addGroup);
@@ -503,6 +549,7 @@ void MainWindow::setupEditPage(QWidget* page) {
     connect(nameEdit, &QLineEdit::textChanged, this, [this]() {
         clearValidationError(nameEdit, nameErrorLabel);
     });
+    connect(pickImgBtn, &QPushButton::clicked, this, &MainWindow::onChooseNewEquipmentImage);
     connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddEquipment);
     connect(editTableWidget, &QTableWidget::itemChanged, this, &MainWindow::onEditTableItemChanged);
     connect(editTableWidget, &QTableWidget::cellClicked, this, &MainWindow::onEditTableCellClicked);
@@ -566,6 +613,7 @@ void MainWindow::setupCalendarPage(QWidget* page) {
     calendarTable->verticalHeader()->setDefaultSectionSize(44);
     calendarTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
     calendarTable->setColumnWidth(0, 220);
+    calendarTable->setFocusPolicy(Qt::NoFocus);
 
     for (int d = 1; d <= calendarDaysCount; ++d) {
         calendarTable->horizontalHeader()->setSectionResizeMode(d, QHeaderView::Stretch);
@@ -579,6 +627,7 @@ void MainWindow::setupCalendarPage(QWidget* page) {
     connect(prevBtn, &QPushButton::clicked, this, [this]() { onShiftCalendarDays(-7); });
     connect(nextBtn, &QPushButton::clicked, this, [this]() { onShiftCalendarDays(7); });
     connect(todayBtn, &QPushButton::clicked, this, &MainWindow::onJumpCalendarToday);
+    connect(calendarTable, &QTableWidget::cellClicked, this, &MainWindow::onCalendarCellClicked);
 }
 
 void MainWindow::applyStylesheet() {
@@ -627,7 +676,7 @@ void MainWindow::applyStylesheet() {
         }
         #navList::item {
             background-color: transparent;
-            padding: 10px 12px;
+            padding: 9px 12px;
             margin-bottom: 4px;
             border-radius: 6px;
         }
@@ -683,9 +732,12 @@ void MainWindow::applyStylesheet() {
             border-radius: 6px;
             gridline-color: #e2e8f0;
         }
-        QTableWidget::item:selected {
+        QTableWidget::item:selected,
+        QTableWidget::item:focus {
             background-color: #dbeafe;
             color: #0f172a;
+            outline: none;
+            border: none;
         }
         QHeaderView::section {
             background-color: #f1f5f9;
@@ -749,32 +801,21 @@ void MainWindow::applyStylesheet() {
     )");
 }
 
-void MainWindow::populateInitialData() {
-    try {
-        manager.addEquipment(std::make_shared<WinterEquipment>(1, "Burton", "Сноуборд Custom", 18.0, 100.0, 158));
-        manager.addEquipment(std::make_shared<WinterEquipment>(2, "Fischer", "Горные лыжи RC4", 20.0, 120.0, 175));
-        manager.addEquipment(std::make_shared<CyclingEquipment>(3, "Merida", "Горный велосипед Big.Seven", 12.0, 150.0, "Алюминий"));
-        manager.addEquipment(std::make_shared<WaterEquipment>(4, "Gladiator", "SUP-борд Origin 10.6", 22.0, 140.0, true));
-    } catch (const std::exception& e) {
-        QMessageBox::critical(this, "Ошибка инициализации", e.what());
-    }
-}
-
 void MainWindow::onNavChanged(int index) {
     pagesStack->setCurrentIndex(index);
     if (index == 0) {
         refreshRentalTable();
-        refreshLogs();
         updateSelectionActions();
     } else if (index == 1) {
         refreshEditTable();
     } else if (index == 2) {
         refreshCalendarTable();
+    } else if (index == 3) {
+        refreshLogs();
     }
 }
 
 void MainWindow::refreshAllViews() {
-    flushNewLogsToFile();
     refreshRentalTable();
     refreshEditTable();
     refreshCalendarTable();
@@ -790,19 +831,21 @@ void MainWindow::refreshRentalTable() {
     QString selectedCategory = filterCategoryCombo->currentText();
     bool filterByCategory = (filterCategoryCombo->currentIndex() > 0);
 
-    const auto& items = manager.getAll();
+    const auto& items = rentalService->getAllEquipment();
     int rowToSelect = -1;
 
     for (const auto& item : items) {
-        if (statusIdx == 1 && item->getIsRented()) continue;
-        if (statusIdx == 2 && !item->getIsRented()) continue;
+        if (!item) continue;
+        if (statusIdx == 1 && item->isRented()) continue;
+        if (statusIdx == 2 && !item->isRented()) continue;
 
-        QString category = QString::fromStdString(item->getCategory());
+        QString category = QString::fromStdString(item->getCategoryName());
         if (filterByCategory && category != selectedCategory) continue;
 
         QString manufacturer = QString::fromStdString(item->getManufacturer());
         QString name = QString::fromStdString(item->getName());
-        QString renter = QString::fromStdString(item->getRenterName());
+        QString renter = item->isRented() ? QString::fromStdString(item->getCurrentClient().getFullName()) : "";
+
         if (!query.isEmpty() &&
             !manufacturer.toLower().contains(query) &&
             !name.toLower().contains(query) &&
@@ -824,10 +867,10 @@ void MainWindow::refreshRentalTable() {
         tableWidget->setItem(row, 3, new QTableWidgetItem(name));
         tableWidget->setItem(row, 4, new QTableWidgetItem(QString::number(item->getHourlyRate(), 'f', 2)));
         tableWidget->setItem(row, 5, new QTableWidgetItem(QString::number(item->getDeposit(), 'f', 2)));
-        tableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecificInfo())));
+        tableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecsDescription())));
 
-        QTableWidgetItem* statusItem = new QTableWidgetItem(item->getIsRented() ? "В прокате" : "Свободен");
-        statusItem->setForeground(item->getIsRented() ? QColor("#dc2626") : QColor("#15803d"));
+        QTableWidgetItem* statusItem = new QTableWidgetItem(QString::fromStdString(item->getStatusLabel()));
+        statusItem->setForeground(item->isRented() ? QColor("#dc2626") : QColor("#15803d"));
         QFont font = statusItem->font();
         font.setBold(true);
         statusItem->setFont(font);
@@ -835,6 +878,7 @@ void MainWindow::refreshRentalTable() {
 
         tableWidget->setItem(row, 8, new QTableWidgetItem(renter));
         tableWidget->setItem(row, 9, new QTableWidgetItem(QString::fromStdString(item->getFormattedRentStart())));
+        tableWidget->setCellWidget(row, 10, createRowImageButtonWidget(item->getId(), item->hasImage()));
     }
 
     if (rowToSelect >= 0) {
@@ -847,8 +891,9 @@ void MainWindow::refreshEditTable() {
     isPopulatingEditTable = true;
     editTableWidget->setRowCount(0);
 
-    const auto& items = manager.getAll();
+    const auto& items = rentalService->getAllEquipment();
     for (const auto& item : items) {
+        if (!item) continue;
         int row = editTableWidget->rowCount();
         editTableWidget->insertRow(row);
 
@@ -856,7 +901,7 @@ void MainWindow::refreshEditTable() {
         idItem->setFlags(idItem->flags() & ~Qt::ItemIsEditable);
         idItem->setBackground(QColor("#f8fafc"));
 
-        QTableWidgetItem* catItem = new QTableWidgetItem(QString::fromStdString(item->getCategory()));
+        QTableWidgetItem* catItem = new QTableWidgetItem(QString::fromStdString(item->getCategoryName()));
         catItem->setFlags(catItem->flags() & ~Qt::ItemIsEditable);
         catItem->setBackground(QColor("#f8fafc"));
 
@@ -866,13 +911,15 @@ void MainWindow::refreshEditTable() {
         editTableWidget->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(item->getName())));
         editTableWidget->setItem(row, 4, new QTableWidgetItem(QString::number(item->getHourlyRate(), 'f', 2)));
         editTableWidget->setItem(row, 5, new QTableWidgetItem(QString::number(item->getDeposit(), 'f', 2)));
-        editTableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecificInfo())));
+        editTableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecsDescription())));
+        editTableWidget->setCellWidget(row, 7, createRowImageButtonWidget(item->getId(), item->hasImage()));
     }
 
     isPopulatingEditTable = false;
 }
 
 void MainWindow::refreshCalendarTable() {
+    calendarTable->clearSpans();
     calendarTable->setColumnCount(1 + calendarDaysCount);
     QStringList headers;
     headers << "Инвентарь";
@@ -880,8 +927,7 @@ void MainWindow::refreshCalendarTable() {
     QDate today = QDate::currentDate();
     for (int d = 0; d < calendarDaysCount; ++d) {
         QDate dt = calendarStartDate.addDays(d);
-        QString label = dt.toString("dd.MM") + "\n" + russianShortDayName(dt);
-        headers << label;
+        headers << (dt.toString("dd.MM") + "\n" + russianShortDayName(dt));
     }
     calendarTable->setHorizontalHeaderLabels(headers);
 
@@ -895,17 +941,16 @@ void MainWindow::refreshCalendarTable() {
     bool filterByCat = (calCategoryCombo->currentIndex() > 0);
     QString selectedCat = calCategoryCombo->currentText();
 
-    const auto& items = manager.getAll();
-    const auto& records = manager.getTimelineRecords();
+    const auto& items = rentalService->getAllEquipment();
+    const auto& records = rentalService->getAllRentals();
 
     std::vector<std::shared_ptr<SportEquipment>> filteredItems;
     for (const auto& item : items) {
-        QString cat = QString::fromStdString(item->getCategory());
+        if (!item) continue;
+        QString cat = QString::fromStdString(item->getCategoryName());
         if (filterByCat && cat != selectedCat) continue;
 
-        QString title = QString("%1 %2")
-                            .arg(QString::fromStdString(item->getManufacturer()))
-                            .arg(QString::fromStdString(item->getName()));
+        QString title = QString::fromStdString(item->getFullTitle());
         bool matchesItem = query.isEmpty() ||
                            title.toLower().contains(query) ||
                            cat.toLower().contains(query);
@@ -913,8 +958,8 @@ void MainWindow::refreshCalendarTable() {
         bool matchesClient = false;
         if (!query.isEmpty()) {
             for (const auto& rec : records) {
-                if (rec.equipmentId == item->getId() &&
-                    QString::fromStdString(rec.clientName).toLower().contains(query)) {
+                if (rec.getEquipmentId() == item->getId() &&
+                    QString::fromStdString(rec.getClient().getFullName()).toLower().contains(query)) {
                     matchesClient = true;
                     break;
                 }
@@ -933,21 +978,28 @@ void MainWindow::refreshCalendarTable() {
         int row = static_cast<int>(r);
 
         QTableWidgetItem* equipCell = new QTableWidgetItem(
-            QString("#%1  %2 %3")
-                .arg(item->getId())
-                .arg(QString::fromStdString(item->getManufacturer()))
-                .arg(QString::fromStdString(item->getName()))
+            QString("#%1  %2").arg(item->getId()).arg(QString::fromStdString(item->getFullTitle()))
         );
+        equipCell->setData(Qt::UserRole, item->getId());
         equipCell->setToolTip(
             QString("%1 • %2 • %3 Br/ч")
-                .arg(QString::fromStdString(item->getCategory()))
-                .arg(QString::fromStdString(item->getSpecificInfo()))
+                .arg(QString::fromStdString(item->getCategoryName()))
+                .arg(QString::fromStdString(item->getSpecsDescription()))
                 .arg(item->getHourlyRate(), 0, 'f', 0)
         );
         QFont eFont = equipCell->font();
         eFont.setBold(true);
         equipCell->setFont(eFont);
         calendarTable->setItem(row, 0, equipCell);
+
+        struct DayMatch {
+            const Rental* rental;
+            QString signature;
+            QString label;
+            QString tooltip;
+        };
+
+        std::vector<std::vector<DayMatch>> dayMatches(calendarDaysCount);
 
         for (int d = 0; d < calendarDaysCount; ++d) {
             QDate dayDate = calendarStartDate.addDays(d);
@@ -956,72 +1008,116 @@ void MainWindow::refreshCalendarTable() {
             qint64 dayStartSec = dayStart.toSecsSinceEpoch();
             qint64 dayEndSec = dayEnd.toSecsSinceEpoch();
 
-            QTableWidgetItem* cell = new QTableWidgetItem("");
-            bool isWeekend = (dayDate.dayOfWeek() == Qt::Saturday || dayDate.dayOfWeek() == Qt::Sunday);
-            bool isToday = (dayDate == today);
-
-            QColor baseBg = isToday ? QColor("#eff6ff") : (isWeekend ? QColor("#f1f5f9") : QColor("#ffffff"));
-            cell->setBackground(baseBg);
-
-            QStringList cellLabels;
-            QStringList tooltips;
-            bool hasActive = false;
-            bool hasCompleted = false;
-
             for (const auto& rec : records) {
-                if (rec.equipmentId != item->getId() || rec.startTimestamp == 0) continue;
-                qint64 recStart = static_cast<qint64>(rec.startTimestamp);
-                qint64 recEnd = static_cast<qint64>(rec.endTimestamp > 0 ? rec.endTimestamp : (rec.startTimestamp + 3600));
+                if (rec.getEquipmentId() != item->getId() || rec.getStartTimestamp() == 0) continue;
+                qint64 recStart = static_cast<qint64>(rec.getStartTimestamp());
+                qint64 recEnd = static_cast<qint64>(rec.getEndTimestamp() > 0
+                    ? rec.getEndTimestamp()
+                    : (rec.getStartTimestamp() + static_cast<std::time_t>(rec.getHours()) * 3600));
                 if (recEnd <= recStart) recEnd = recStart + 3600;
 
                 if (recStart < dayEndSec && recEnd > dayStartSec) {
-                    if (!rec.completed) hasActive = true;
-                    else hasCompleted = true;
-
-                    QString cName = QString::fromStdString(rec.clientName);
+                    QString cName = QString::fromStdString(rec.getClient().getFullName());
                     QString startHM = QDateTime::fromSecsSinceEpoch(recStart).toString("HH:mm");
-                    QString endHM = rec.completed
+                    QString endHM = rec.isCompleted()
                         ? QDateTime::fromSecsSinceEpoch(recEnd).toString("HH:mm")
                         : "в прокате";
 
-                    cellLabels << QString("%1 (%2–%3)").arg(cName, startHM, endHM);
-                    tooltips << QString("Клиент: %1\nТел.: %2 | Email: %3\nС %4 по %5 (%6 ч., %7 Br)")
-                                    .arg(cName)
-                                    .arg(QString::fromStdString(rec.clientPhone))
-                                    .arg(QString::fromStdString(rec.clientEmail))
-                                    .arg(QString::fromStdString(rec.startTimeStr))
-                                    .arg(QString::fromStdString(rec.endTimeStr))
-                                    .arg(rec.hours)
-                                    .arg(rec.rentalCost, 0, 'f', 0);
+                    QString sig = QString("%1|%2|%3|%4")
+                                      .arg(rec.getEquipmentId())
+                                      .arg(cName)
+                                      .arg(static_cast<qint64>(rec.getStartTimestamp()))
+                                      .arg(rec.isCompleted() ? 1 : 0);
+
+                    QString lbl = QString("%1 (%2–%3)").arg(cName, startHM, endHM);
+                    QString tip = QString("Клиент: %1\nТел.: %2 | Email: %3\nС %4 по %5 (%6 ч., %7 Br)")
+                                      .arg(cName)
+                                      .arg(QString::fromStdString(rec.getClient().getPhone()))
+                                      .arg(QString::fromStdString(rec.getClient().getEmail()))
+                                      .arg(QString::fromStdString(rec.getFormattedStart()))
+                                      .arg(QString::fromStdString(rec.getFormattedEnd()))
+                                      .arg(rec.getHours())
+                                      .arg(rec.getTotalCost(), 0, 'f', 0);
+
+                    dayMatches[d].push_back(DayMatch{&rec, sig, lbl, tip});
                 }
             }
+        }
 
-            if (hasActive || hasCompleted) {
-                cell->setText(cellLabels.join("\n"));
-                cell->setToolTip(tooltips.join("\n\n"));
-                if (hasActive) {
-                    cell->setBackground(QColor("#16a34a"));
-                    cell->setForeground(QColor("#ffffff"));
-                } else {
-                    cell->setBackground(QColor("#2563eb"));
-                    cell->setForeground(QColor("#ffffff"));
-                }
-                QFont bFont = cell->font();
-                bFont.setBold(true);
-                bFont.setPointSize(11);
-                cell->setFont(bFont);
-            }
+        for (int d = 0; d < calendarDaysCount; ++d) {
+            QDate dayDate = calendarStartDate.addDays(d);
+            bool isWeekend = (dayDate.dayOfWeek() == Qt::Saturday || dayDate.dayOfWeek() == Qt::Sunday);
+            bool isToday = (dayDate == today);
+            QColor baseBg = isToday ? QColor("#eff6ff") : (isWeekend ? QColor("#f1f5f9") : QColor("#ffffff"));
 
+            QTableWidgetItem* cell = new QTableWidgetItem("");
+            cell->setBackground(baseBg);
             calendarTable->setItem(row, 1 + d, cell);
+        }
+
+        int d = 0;
+        while (d < calendarDaysCount) {
+            if (dayMatches[d].empty()) {
+                ++d;
+                continue;
+            }
+
+            QStringList groupSigs;
+            for (const auto& m : dayMatches[d]) groupSigs << m.signature;
+            QString daySig = groupSigs.join("||");
+
+            int spanLen = 1;
+            while (d + spanLen < calendarDaysCount) {
+                if (dayMatches[d + spanLen].empty()) break;
+                QStringList nextSigs;
+                for (const auto& m : dayMatches[d + spanLen]) nextSigs << m.signature;
+                if (nextSigs.join("||") != daySig) break;
+                ++spanLen;
+            }
+
+            QStringList labels;
+            QStringList tips;
+            bool hasActive = false;
+            for (const auto& m : dayMatches[d]) {
+                labels << m.label;
+                tips << m.tooltip;
+                if (m.rental && !m.rental->isCompleted()) {
+                    hasActive = true;
+                }
+            }
+
+            QTableWidgetItem* spanCell = calendarTable->item(row, 1 + d);
+            spanCell->setText(labels.join("\n"));
+            spanCell->setToolTip(tips.join("\n\n"));
+            spanCell->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            if (hasActive) {
+                spanCell->setBackground(QColor("#16a34a"));
+                spanCell->setForeground(QColor("#ffffff"));
+            } else {
+                spanCell->setBackground(QColor("#2563eb"));
+                spanCell->setForeground(QColor("#ffffff"));
+            }
+            QFont bFont = spanCell->font();
+            bFont.setBold(true);
+            bFont.setPointSize(11);
+            spanCell->setFont(bFont);
+
+            if (spanLen > 1) {
+                calendarTable->setSpan(row, 1 + d, 1, spanLen);
+            }
+
+            d += spanLen;
         }
     }
 }
 
 void MainWindow::refreshLogs() {
     logTextEdit->clear();
-    const auto& records = manager.getLogger().getRecords();
+    const auto& records = rentalService->getLogger().getEntries();
     for (const auto& rec : records) {
-        logTextEdit->append(QString("[%1] %2").arg(rec.first, rec.second));
+        logTextEdit->append(QString("[%1] %2")
+                                .arg(QString::fromStdString(rec.first))
+                                .arg(QString::fromStdString(rec.second)));
     }
 }
 
@@ -1048,7 +1144,7 @@ void MainWindow::showValidationError(QLineEdit* edit, QLabel* errorLabel, const 
 
 void MainWindow::updateSelectionActions() {
     int id = getSelectedEquipmentId(tableWidget);
-    auto item = (id > 0) ? manager.findById(id) : nullptr;
+    auto item = (id > 0) ? rentalService->findEquipment(id) : nullptr;
 
     if (!item) {
         selectedInfoLabel->setText("Выберите строку в таблице, чтобы выполнить действие.");
@@ -1058,31 +1154,31 @@ void MainWindow::updateSelectionActions() {
         return;
     }
 
-    bool isRented = item->getIsRented();
-    QString statusHtml = isRented
+    bool rented = item->isRented();
+    const Client& cl = item->getCurrentClient();
+    QString statusHtml = rented
         ? QString("В прокате у <b>%1</b><br>Тел.: %2<br>Email: %3")
-              .arg(QString::fromStdString(item->getRenterName()).toHtmlEscaped())
-              .arg(QString::fromStdString(item->getRenterPhone()).toHtmlEscaped())
-              .arg(QString::fromStdString(item->getRenterEmail()).toHtmlEscaped())
+              .arg(QString::fromStdString(cl.getFullName()).toHtmlEscaped())
+              .arg(QString::fromStdString(cl.getPhone()).toHtmlEscaped())
+              .arg(QString::fromStdString(cl.getEmail()).toHtmlEscaped())
         : "Свободен";
 
     selectedInfoLabel->setText(
-        QString("<b>%1 %2</b> (ID #%3)<br>"
-                "Категория: %4<br>"
-                "Тариф: %5 Br/ч • Залог: %6 Br<br>"
-                "Статус: %7")
-            .arg(QString::fromStdString(item->getManufacturer()).toHtmlEscaped())
-            .arg(QString::fromStdString(item->getName()).toHtmlEscaped())
+        QString("<b>%1</b> (ID #%2)<br>"
+                "Категория: %3<br>"
+                "Тариф: %4 Br/ч • Залог: %5 Br<br>"
+                "Статус: %6")
+            .arg(QString::fromStdString(item->getFullTitle()).toHtmlEscaped())
             .arg(item->getId())
-            .arg(QString::fromStdString(item->getCategory()).toHtmlEscaped())
+            .arg(QString::fromStdString(item->getCategoryName()).toHtmlEscaped())
             .arg(item->getHourlyRate(), 0, 'f', 2)
             .arg(item->getDeposit(), 0, 'f', 2)
             .arg(statusHtml)
     );
 
-    rentBtn->setEnabled(!isRented);
-    returnBtn->setEnabled(isRented);
-    removeBtn->setEnabled(!isRented);
+    rentBtn->setEnabled(!rented);
+    returnBtn->setEnabled(rented);
+    removeBtn->setEnabled(item->canBeRemoved());
 }
 
 int MainWindow::getSelectedEquipmentId(QTableWidget* targetTable) const {
@@ -1097,8 +1193,137 @@ int MainWindow::getSelectedEquipmentId(QTableWidget* targetTable) const {
 QString MainWindow::getSelectedRenterName() const {
     int currentRow = tableWidget->currentRow();
     if (currentRow < 0 || !tableWidget->item(currentRow, 8)) return "";
-    QString renter = tableWidget->item(currentRow, 8)->text().trimmed();
-    return (renter == "-") ? "" : renter;
+    return tableWidget->item(currentRow, 8)->text().trimmed();
+}
+
+QString MainWindow::promptSelectImageFile(const QString& title) {
+    return QFileDialog::getOpenFileName(
+        this,
+        title,
+        QDir::homePath(),
+        "Изображения (*.png *.jpg *.jpeg *.webp *.bmp);;Все файлы (*)"
+    );
+}
+
+void MainWindow::onChooseNewEquipmentImage() {
+    QString path = promptSelectImageFile("Выберите изображение инвентаря");
+    if (path.isEmpty()) return;
+    pendingNewImagePath = path;
+    newImageNameLabel->setText(QFileInfo(path).fileName());
+}
+
+QWidget* MainWindow::createRowImageButtonWidget(int equipmentId, bool hasImage) {
+    QWidget* container = new QWidget();
+    QHBoxLayout* lay = new QHBoxLayout(container);
+    lay->setContentsMargins(4, 2, 4, 2);
+    lay->setAlignment(Qt::AlignCenter);
+
+    QPushButton* btn = new QPushButton(hasImage ? "Просмотр" : "Добавить фото");
+    btn->setObjectName("secondaryBtn");
+    btn->setStyleSheet("padding: 3px 8px; font-size: 12px;");
+
+    connect(btn, &QPushButton::clicked, this, [this, equipmentId]() {
+        onViewOrAddEquipmentImage(equipmentId);
+    });
+
+    lay->addWidget(btn);
+    return container;
+}
+
+void MainWindow::onViewOrAddEquipmentImage(int equipmentId) {
+    auto item = rentalService->findEquipment(equipmentId);
+    if (!item) return;
+
+    QString path = QString::fromStdString(item->getImagePath());
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("Изображение отсутствует");
+        msgBox.setIcon(QMessageBox::Information);
+        msgBox.setText(QString("Для позиции «%1» изображение ещё не добавлено.\nДобавить фото сейчас?")
+                           .arg(QString::fromStdString(item->getFullTitle())));
+        QPushButton* addNowBtn = msgBox.addButton("Добавить фото", QMessageBox::AcceptRole);
+        msgBox.addButton("Отмена", QMessageBox::RejectRole);
+        msgBox.exec();
+
+        if (msgBox.clickedButton() != addNowBtn) return;
+
+        QString selectedPath = promptSelectImageFile("Выберите фото для инвентаря");
+        if (selectedPath.isEmpty()) return;
+
+        try {
+            rentalService->setEquipmentImage(equipmentId, selectedPath.toStdString());
+            rentalService->saveState();
+            refreshAllViews();
+            openImageViewerDialog(equipmentId, selectedPath);
+        } catch (const RentalException& e) {
+            QMessageBox::warning(this, "Ошибка сохранения фото", e.what());
+        }
+        return;
+    }
+
+    openImageViewerDialog(equipmentId, path);
+}
+
+void MainWindow::openImageViewerDialog(int equipmentId, const QString& filePath) {
+    auto item = rentalService->findEquipment(equipmentId);
+    if (!item) return;
+
+    QPixmap pixmap(filePath);
+    if (pixmap.isNull()) {
+        QMessageBox::warning(this, "Ошибка открытия", "Не удалось загрузить изображение из файла:\n" + filePath);
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString("Фото инвентаря — %1").arg(QString::fromStdString(item->getFullTitle())));
+    dlg.resize(620, 520);
+
+    QVBoxLayout* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(12);
+
+    QLabel* titleLbl = new QLabel(
+        QString("<b>#%1 %2</b> <span style='color:#64748b;'>(%3)</span>")
+            .arg(item->getId())
+            .arg(QString::fromStdString(item->getFullTitle()).toHtmlEscaped())
+            .arg(QFileInfo(filePath).fileName().toHtmlEscaped())
+    );
+    lay->addWidget(titleLbl);
+
+    QLabel* imgView = new QLabel(&dlg);
+    imgView->setAlignment(Qt::AlignCenter);
+    imgView->setStyleSheet("background-color: #ffffff; border: 1px solid #dbe2ea; border-radius: 8px; padding: 8px;");
+    imgView->setPixmap(pixmap.scaled(560, 380, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    lay->addWidget(imgView, 1);
+
+    QHBoxLayout* btnLay = new QHBoxLayout();
+    QPushButton* replaceBtn = new QPushButton("Заменить фото", &dlg);
+    replaceBtn->setObjectName("secondaryBtn");
+
+    QPushButton* closeBtn = new QPushButton("Закрыть", &dlg);
+    closeBtn->setObjectName("primaryBtn");
+
+    btnLay->addWidget(replaceBtn);
+    btnLay->addStretch();
+    btnLay->addWidget(closeBtn);
+    lay->addLayout(btnLay);
+
+    connect(replaceBtn, &QPushButton::clicked, &dlg, [this, &dlg, equipmentId]() {
+        QString newPath = promptSelectImageFile("Выберите новое фото для инвентаря");
+        if (newPath.isEmpty()) return;
+        try {
+            rentalService->setEquipmentImage(equipmentId, newPath.toStdString());
+            rentalService->saveState();
+            refreshAllViews();
+            dlg.accept();
+            openImageViewerDialog(equipmentId, newPath);
+        } catch (const RentalException& e) {
+            QMessageBox::warning(this, "Ошибка обновления фото", e.what());
+        }
+    });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+
+    dlg.exec();
 }
 
 void MainWindow::onCategoryChanged(int index) {
@@ -1133,26 +1358,30 @@ void MainWindow::onAddEquipment() {
     }
 
     try {
-        int id = manager.getNextId();
+        int id = rentalService->getNextEquipmentId();
         std::string manufacturer = rawManufacturer.toStdString();
         std::string name = rawName.toStdString();
-        double rate = rateSpin->value();
-        double dep = depositSpin->value();
+        Tariff tr(rateSpin->value(), depositSpin->value());
         int catIdx = categoryCombo->currentIndex();
 
-        std::shared_ptr<SportEquipment> newItem;
+        std::shared_ptr<EquipmentCategory> cat;
         if (catIdx == 0) {
-            newItem = std::make_shared<WinterEquipment>(id, manufacturer, name, rate, dep, winterSizeSpin->value());
+            cat = std::make_shared<WinterCategory>(winterSizeSpin->value(), "Трасса");
         } else if (catIdx == 1) {
-            std::string mat = cyclingMaterialCombo->currentText().toStdString();
-            newItem = std::make_shared<CyclingEquipment>(id, manufacturer, name, rate, dep, mat);
+            cat = std::make_shared<CyclingCategory>(cyclingMaterialCombo->currentText().toStdString(), 29);
         } else {
-            newItem = std::make_shared<WaterEquipment>(id, manufacturer, name, rate, dep, waterJacketCheck->isChecked());
+            cat = std::make_shared<WaterCategory>(waterJacketCheck->isChecked(), 120);
         }
 
-        manager.addEquipment(newItem);
+        auto newItem = std::make_shared<SportEquipment>(
+            id, manufacturer, name, tr, cat, pendingNewImagePath.toStdString()
+        );
+        rentalService->addEquipment(newItem);
+
         manufacturerEdit->clear();
         nameEdit->clear();
+        pendingNewImagePath.clear();
+        newImageNameLabel->setText("Не выбрано");
         clearValidationError(manufacturerEdit, manufacturerErrorLabel);
         clearValidationError(nameEdit, nameErrorLabel);
         refreshAllViews();
@@ -1174,7 +1403,7 @@ void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
     QTableWidgetItem* idCell = editTableWidget->item(row, 0);
     if (!idCell) return;
     int id = idCell->text().toInt();
-    auto eq = manager.findById(id);
+    auto eq = rentalService->findEquipment(id);
     if (!eq) return;
 
     QString mfgStr = editTableWidget->item(row, 2) ? editTableWidget->item(row, 2)->text().trimmed() : "";
@@ -1199,7 +1428,7 @@ void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
             throw InvalidDataException("Залог не может быть отрицательным числом.");
         }
 
-        manager.updateEquipment(
+        rentalService->updateEquipment(
             id,
             mfgStr.toStdString(),
             nameStr.toStdString(),
@@ -1207,7 +1436,6 @@ void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
             depVal,
             specStr.toStdString()
         );
-        flushNewLogsToFile();
         refreshRentalTable();
         refreshCalendarTable();
         refreshLogs();
@@ -1224,14 +1452,13 @@ void MainWindow::onRemoveEquipment() {
         return;
     }
 
-    auto item = manager.findById(id);
+    auto item = rentalService->findEquipment(id);
     if (item) {
         QMessageBox confirmBox(this);
         confirmBox.setWindowTitle("Подтверждение списания");
         confirmBox.setIcon(QMessageBox::Question);
-        confirmBox.setText(QString("Списать и удалить позицию «%1 %2» (ID #%3)?")
-                               .arg(QString::fromStdString(item->getManufacturer()),
-                                    QString::fromStdString(item->getName()),
+        confirmBox.setText(QString("Списать и удалить позицию «%1» (ID #%2)?")
+                               .arg(QString::fromStdString(item->getFullTitle()),
                                     QString::number(id)));
         QPushButton* yesBtn = confirmBox.addButton("Да", QMessageBox::YesRole);
         QPushButton* noBtn = confirmBox.addButton("Нет", QMessageBox::NoRole);
@@ -1242,7 +1469,7 @@ void MainWindow::onRemoveEquipment() {
     }
 
     try {
-        manager.removeEquipment(id);
+        rentalService->removeEquipment(id);
         refreshAllViews();
     } catch (const RentalException& e) {
         QMessageBox::warning(this, "Ошибка удаления", e.what());
@@ -1251,7 +1478,7 @@ void MainWindow::onRemoveEquipment() {
 
 void MainWindow::onRentEquipment() {
     int id = getSelectedEquipmentId(tableWidget);
-    auto item = (id > 0) ? manager.findById(id) : nullptr;
+    auto item = (id > 0) ? rentalService->findEquipment(id) : nullptr;
     if (!item) {
         QMessageBox::information(this, "Внимание", "Выберите свободный инвентарь в таблице.");
         return;
@@ -1297,9 +1524,8 @@ void MainWindow::onRentEquipment() {
     form->setSpacing(12);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
-    QLabel* itemTitle = new QLabel(QString("<b>%1 %2</b> (залог: %3 Br)")
-                                     .arg(QString::fromStdString(item->getManufacturer()).toHtmlEscaped())
-                                     .arg(QString::fromStdString(item->getName()).toHtmlEscaped())
+    QLabel* itemTitle = new QLabel(QString("<b>%1</b> (залог: %2 Br)")
+                                     .arg(QString::fromStdString(item->getFullTitle()).toHtmlEscaped())
                                      .arg(item->getDeposit(), 0, 'f', 2));
     itemTitle->setWordWrap(true);
 
@@ -1328,7 +1554,7 @@ void MainWindow::onRentEquipment() {
 
     QLineEdit* phoneInput = nullptr;
     QLabel* phoneError = nullptr;
-    QWidget* phoneBox = makeValidatedField("+375291234567", "Укажите корректный номер телефона.", phoneInput, phoneError);
+    QWidget* phoneBox = makeValidatedField("+375 (29) 123-45-67", "Укажите корректный номер телефона.", phoneInput, phoneError);
 
     QLineEdit* emailInput = nullptr;
     QLabel* emailError = nullptr;
@@ -1337,12 +1563,12 @@ void MainWindow::onRentEquipment() {
     connect(clientInput, &QLineEdit::editingFinished, &dlg, [this, clientInput, phoneInput, emailInput]() {
         QString name = clientInput->text().trimmed();
         if (name.isEmpty()) return;
-        ClientInfo info = manager.getClientInfo(name.toStdString());
-        if (!info.phone.empty() && phoneInput->text().trimmed().isEmpty()) {
-            phoneInput->setText(QString::fromStdString(info.phone));
+        Client found = rentalService->findClient(name.toStdString());
+        if (!found.getPhone().empty() && phoneInput->text().trimmed().isEmpty()) {
+            phoneInput->setText(QString::fromStdString(found.getPhone()));
         }
-        if (!info.email.empty() && emailInput->text().trimmed().isEmpty()) {
-            emailInput->setText(QString::fromStdString(info.email));
+        if (!found.getEmail().empty() && emailInput->text().trimmed().isEmpty()) {
+            emailInput->setText(QString::fromStdString(found.getEmail()));
         }
     });
 
@@ -1354,7 +1580,7 @@ void MainWindow::onRentEquipment() {
     QLabel* estCostLabel = new QLabel(&dlg);
     auto updateCostPreview = [item, hoursInput, estCostLabel]() {
         try {
-            double cost = item->calculateRentalCost(hoursInput->value());
+            double cost = item->calculateCost(hoursInput->value());
             estCostLabel->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
         } catch (...) {
             estCostLabel->setText("—");
@@ -1437,13 +1663,12 @@ void MainWindow::onRentEquipment() {
     if (dlg.exec() != QDialog::Accepted) return;
 
     try {
-        manager.rentEquipment(
-            id,
+        Client client(
             clientInput->text().trimmed().toStdString(),
             phoneInput->text().trimmed().toStdString(),
-            emailInput->text().trimmed().toStdString(),
-            hoursInput->value()
+            emailInput->text().trimmed().toStdString()
         );
+        rentalService->rentEquipment(id, client, hoursInput->value());
         refreshAllViews();
     } catch (const RentalException& e) {
         QMessageBox::warning(this, "Ошибка проката", e.what());
@@ -1452,13 +1677,13 @@ void MainWindow::onRentEquipment() {
 
 void MainWindow::onReturnEquipment() {
     int id = getSelectedEquipmentId(tableWidget);
-    auto item = (id > 0) ? manager.findById(id) : nullptr;
+    auto item = (id > 0) ? rentalService->findEquipment(id) : nullptr;
     if (!item) {
         QMessageBox::information(this, "Внимание", "Выберите инвентарь, находящийся в прокате.");
         return;
     }
 
-    int suggestedHours = manager.estimateElapsedHours(id);
+    int suggestedHours = rentalService->estimateElapsedHours(id);
 
     QDialog dlg(this);
     dlg.setWindowTitle("Приёмка инвентаря и расчёт");
@@ -1491,14 +1716,10 @@ void MainWindow::onReturnEquipment() {
     form->setSpacing(12);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
-    QLabel* itemLbl = new QLabel(QString("<b>%1 %2</b>")
-                                   .arg(QString::fromStdString(item->getManufacturer()).toHtmlEscaped())
-                                   .arg(QString::fromStdString(item->getName()).toHtmlEscaped()));
+    QLabel* itemLbl = new QLabel(QString("<b>%1</b>")
+                                   .arg(QString::fromStdString(item->getFullTitle()).toHtmlEscaped()));
     itemLbl->setWordWrap(true);
-    QLabel* clientLbl = new QLabel(QString("%1 (%2, %3)")
-                                     .arg(QString::fromStdString(item->getRenterName()).toHtmlEscaped())
-                                     .arg(QString::fromStdString(item->getRenterPhone()).toHtmlEscaped())
-                                     .arg(QString::fromStdString(item->getRenterEmail()).toHtmlEscaped()));
+    QLabel* clientLbl = new QLabel(QString::fromStdString(item->getCurrentClient().getFormattedSummary()).toHtmlEscaped());
     clientLbl->setWordWrap(true);
     QLabel* depositLbl = new QLabel(QString("%1 Br").arg(item->getDeposit(), 0, 'f', 2));
 
@@ -1512,7 +1733,7 @@ void MainWindow::onReturnEquipment() {
     settlementLbl->setWordWrap(true);
 
     auto refreshCalc = [item, hoursSpin, rentalCostLbl, settlementLbl]() {
-        double cost = item->calculateRentalCost(hoursSpin->value());
+        double cost = item->calculateCost(hoursSpin->value());
         double dep = item->getDeposit();
         rentalCostLbl->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
         if (cost > dep) {
@@ -1548,21 +1769,21 @@ void MainWindow::onReturnEquipment() {
     if (dlg.exec() != QDialog::Accepted) return;
 
     try {
-        ReturnSummary summary = manager.returnEquipment(id, hoursSpin->value());
+        ReturnCalculation summary = rentalService->returnEquipment(id, hoursSpin->value());
         refreshAllViews();
 
         QString msg = QString("Инвентарь принят.\n"
                               "Фактическое время: %1 ч.\n"
                               "Стоимость аренды: %2 Br\n"
                               "Внесённый залог: %3 Br\n")
-                          .arg(summary.calculatedHours)
-                          .arg(summary.rentalCost, 0, 'f', 2)
-                          .arg(summary.deposit, 0, 'f', 2);
+                          .arg(summary.getActualHours())
+                          .arg(summary.getRentalCost(), 0, 'f', 2)
+                          .arg(summary.getDeposit(), 0, 'f', 2);
 
-        if (summary.extraPayment > 0.0) {
-            msg += QString("К доплате сверх залога: %1 Br").arg(summary.extraPayment, 0, 'f', 2);
+        if (summary.requiresExtraPayment()) {
+            msg += QString("К доплате сверх залога: %1 Br").arg(summary.getExtraPayment(), 0, 'f', 2);
         } else {
-            msg += QString("Вернуть клиенту из залога: %1 Br").arg(summary.depositRefund, 0, 'f', 2);
+            msg += QString("Вернуть клиенту из залога: %1 Br").arg(summary.getDepositRefund(), 0, 'f', 2);
         }
 
         QMessageBox::information(this, "Расчёт возврата", msg);
@@ -1572,7 +1793,7 @@ void MainWindow::onReturnEquipment() {
 }
 
 void MainWindow::onShowClientHistory() {
-    auto clients = manager.getKnownClients();
+    auto clients = rentalService->getKnownClientNames();
     if (clients.empty()) {
         QMessageBox::information(this, "История клиентов", "История прокатов по клиентам пока пуста.");
         return;
@@ -1595,8 +1816,8 @@ void MainWindow::onShowClientHistory() {
                                                "Выберите клиента:", clientList, defaultIndex, false, &ok);
     if (!ok || chosenClient.isEmpty()) return;
 
-    auto records = manager.getClientHistory(chosenClient.toStdString());
-    ClientInfo info = manager.getClientInfo(chosenClient.toStdString());
+    auto records = rentalService->getClientHistory(chosenClient.toStdString());
+    Client info = rentalService->findClient(chosenClient.toStdString());
 
     QDialog dlg(this);
     dlg.setWindowTitle("История проката: " + chosenClient);
@@ -1608,8 +1829,8 @@ void MainWindow::onShowClientHistory() {
     QLabel* clientHeader = new QLabel(
         QString("<b>Клиент:</b> %1 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Телефон:</b> %2 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Эл. почта:</b> %3")
             .arg(chosenClient.toHtmlEscaped())
-            .arg(QString::fromStdString(info.phone.empty() ? "-" : info.phone).toHtmlEscaped())
-            .arg(QString::fromStdString(info.email.empty() ? "-" : info.email).toHtmlEscaped())
+            .arg(QString::fromStdString(info.getPhone().empty() ? "-" : info.getPhone()).toHtmlEscaped())
+            .arg(QString::fromStdString(info.getEmail().empty() ? "-" : info.getEmail()).toHtmlEscaped())
     );
     clientHeader->setStyleSheet("background-color: #ffffff; border: 1px solid #dbe2ea; border-radius: 6px; padding: 8px 12px;");
     layout->addWidget(clientHeader);
@@ -1626,13 +1847,13 @@ void MainWindow::onShowClientHistory() {
     for (size_t i = 0; i < records.size(); ++i) {
         const auto& r = records[i];
         int row = static_cast<int>(i);
-        histTable->setItem(row, 0, new QTableWidgetItem(QString::number(r.equipmentId)));
-        histTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(r.equipmentTitle)));
-        histTable->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(r.startTimeStr)));
-        histTable->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(r.endTimeStr)));
-        histTable->setItem(row, 4, new QTableWidgetItem(QString::number(r.hours)));
-        histTable->setItem(row, 5, new QTableWidgetItem(QString::number(r.deposit, 'f', 2)));
-        histTable->setItem(row, 6, new QTableWidgetItem(QString::number(r.rentalCost, 'f', 2)));
+        histTable->setItem(row, 0, new QTableWidgetItem(QString::number(r.getEquipmentId())));
+        histTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(r.getEquipmentTitle())));
+        histTable->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(r.getFormattedStart())));
+        histTable->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(r.getFormattedEnd())));
+        histTable->setItem(row, 4, new QTableWidgetItem(QString::number(r.getHours())));
+        histTable->setItem(row, 5, new QTableWidgetItem(QString::number(r.getTariff().getDeposit(), 'f', 2)));
+        histTable->setItem(row, 6, new QTableWidgetItem(QString::number(r.getTotalCost(), 'f', 2)));
     }
 
     layout->addWidget(histTable);
@@ -1644,7 +1865,7 @@ void MainWindow::onShowClientHistory() {
 }
 
 void MainWindow::onSortByPrice() {
-    manager.sortByPrice(sortAscending);
+    rentalService->sortEquipmentByPrice(sortAscending);
     sortPriceBtn->setText(sortAscending ? "Цена ↓" : "Цена ↑");
     sortAscending = !sortAscending;
     refreshRentalTable();
@@ -1670,4 +1891,161 @@ void MainWindow::onShiftCalendarDays(int deltaDays) {
 void MainWindow::onJumpCalendarToday() {
     calendarStartDate = QDate::currentDate().addDays(-2);
     refreshCalendarTable();
+}
+
+void MainWindow::onCalendarCellClicked(int row, int column) {
+    if (row < 0 || column <= 0) return;
+
+    QTableWidgetItem* equipCell = calendarTable->item(row, 0);
+    if (!equipCell) return;
+
+    int equipmentId = equipCell->data(Qt::UserRole).toInt();
+    auto item = rentalService->findEquipment(equipmentId);
+    if (!item) return;
+
+    QDate dayDate = calendarStartDate.addDays(column - 1);
+    QDateTime dayStart(dayDate, QTime(0, 0, 0));
+    QDateTime dayEnd = dayStart.addDays(1);
+    qint64 dayStartSec = dayStart.toSecsSinceEpoch();
+    qint64 dayEndSec = dayEnd.toSecsSinceEpoch();
+
+    std::vector<Rental> matchedRentals;
+    for (const auto& rec : rentalService->getAllRentals()) {
+        if (rec.getEquipmentId() != equipmentId || rec.getStartTimestamp() == 0) continue;
+        qint64 recStart = static_cast<qint64>(rec.getStartTimestamp());
+        qint64 recEnd = static_cast<qint64>(rec.getEndTimestamp() > 0
+            ? rec.getEndTimestamp()
+            : (rec.getStartTimestamp() + static_cast<std::time_t>(rec.getHours()) * 3600));
+        if (recEnd <= recStart) recEnd = recStart + 3600;
+
+        if (recStart < dayEndSec && recEnd > dayStartSec) {
+            matchedRentals.push_back(rec);
+        }
+    }
+
+    if (matchedRentals.empty()) {
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString("Информация о заказе — %1").arg(dayDate.toString("dd.MM.yyyy")));
+    dlg.resize(520, matchedRentals.size() > 1 ? 470 : 360);
+    dlg.setMinimumSize(460, 320);
+    dlg.setStyleSheet(R"(
+        QDialog {
+            background-color: #f8fafc;
+        }
+        QGroupBox {
+            background-color: #ffffff;
+            border: 1px solid #dbe2ea;
+            border-radius: 8px;
+            margin-top: 10px;
+            padding-top: 12px;
+            font-weight: 700;
+            color: #0f172a;
+        }
+        QGroupBox::title {
+            subcontrol-origin: margin;
+            left: 12px;
+            padding: 0 6px;
+        }
+        QLabel {
+            font-size: 13px;
+            color: #1e293b;
+        }
+        QPushButton {
+            font-size: 13px;
+            min-height: 32px;
+            padding: 5px 14px;
+            border-radius: 6px;
+            font-weight: 600;
+        }
+    )");
+
+    QVBoxLayout* mainLay = new QVBoxLayout(&dlg);
+    mainLay->setContentsMargins(16, 14, 16, 16);
+    mainLay->setSpacing(12);
+
+    QLabel* headerLbl = new QLabel(
+        QString("<span style='font-size:15px; font-weight:700; color:#0f172a;'>#%1 %2</span><br>"
+                "<span style='color:#64748b;'>Категория: %3 • %4 • Дата в календаре: <b>%5</b></span>")
+            .arg(item->getId())
+            .arg(QString::fromStdString(item->getFullTitle()).toHtmlEscaped())
+            .arg(QString::fromStdString(item->getCategoryName()).toHtmlEscaped())
+            .arg(QString::fromStdString(item->getSpecsDescription()).toHtmlEscaped())
+            .arg(dayDate.toString("dd.MM.yyyy"))
+    );
+    headerLbl->setWordWrap(true);
+    headerLbl->setStyleSheet("background-color: #ffffff; border: 1px solid #dbe2ea; border-radius: 8px; padding: 10px 12px;");
+    mainLay->addWidget(headerLbl);
+
+    for (size_t i = 0; i < matchedRentals.size(); ++i) {
+        const auto& r = matchedRentals[i];
+        QString boxTitle = (matchedRentals.size() > 1)
+            ? QString("Заказ #%1").arg(i + 1)
+            : "Детали заказа";
+
+        QGroupBox* orderBox = new QGroupBox(boxTitle, &dlg);
+        QFormLayout* form = new QFormLayout(orderBox);
+        form->setSpacing(8);
+        form->setContentsMargins(14, 14, 14, 12);
+
+        QString statusBadge = r.isCompleted()
+            ? "<span style='color:#2563eb; font-weight:700;'>Завершён (возвращён)</span>"
+            : "<span style='color:#16a34a; font-weight:700;'>Активен (в прокате)</span>";
+
+        QLabel* statusVal = new QLabel(statusBadge, orderBox);
+        QLabel* clientVal = new QLabel(QString("<b>%1</b>").arg(QString::fromStdString(r.getClient().getFullName()).toHtmlEscaped()), orderBox);
+        QLabel* phoneVal = new QLabel(QString::fromStdString(r.getClient().getPhone().empty() ? "—" : r.getClient().getPhone()), orderBox);
+        QLabel* emailVal = new QLabel(QString::fromStdString(r.getClient().getEmail().empty() ? "—" : r.getClient().getEmail()), orderBox);
+        QLabel* startVal = new QLabel(QString::fromStdString(r.getFormattedStart()), orderBox);
+        QLabel* endVal = new QLabel(QString::fromStdString(r.getFormattedEnd()), orderBox);
+        QLabel* durationVal = new QLabel(QString("%1 ч.").arg(r.getHours()), orderBox);
+        QLabel* moneyVal = new QLabel(
+            QString("<b>%1 Br</b> <span style='color:#64748b;'>(тариф: %2 Br/ч, залог: %3 Br)</span>")
+                .arg(r.getTotalCost(), 0, 'f', 2)
+                .arg(r.getTariff().getHourlyRate(), 0, 'f', 2)
+                .arg(r.getTariff().getDeposit(), 0, 'f', 2),
+            orderBox
+        );
+
+        form->addRow("Статус:", statusVal);
+        form->addRow("Клиент:", clientVal);
+        form->addRow("Телефон:", phoneVal);
+        form->addRow("Эл. почта:", emailVal);
+        form->addRow("Выдан:", startVal);
+        form->addRow("Возврат:", endVal);
+        form->addRow("Длительность:", durationVal);
+        form->addRow("Стоимость:", moneyVal);
+
+        mainLay->addWidget(orderBox);
+    }
+
+    mainLay->addStretch();
+
+    QHBoxLayout* btnLay = new QHBoxLayout();
+    QPushButton* goCatalogBtn = new QPushButton("Перейти к позиции в каталоге", &dlg);
+    goCatalogBtn->setStyleSheet("background-color: #2563eb; color: #ffffff;");
+
+    QPushButton* closeBtn = new QPushButton("Закрыть", &dlg);
+    closeBtn->setStyleSheet("background-color: #e2e8f0; color: #1e293b;");
+
+    btnLay->addWidget(goCatalogBtn);
+    btnLay->addStretch();
+    btnLay->addWidget(closeBtn);
+    mainLay->addLayout(btnLay);
+
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    connect(goCatalogBtn, &QPushButton::clicked, &dlg, [this, &dlg, equipmentId]() {
+        dlg.accept();
+        navList->setCurrentRow(0);
+        for (int r = 0; r < tableWidget->rowCount(); ++r) {
+            if (tableWidget->item(r, 0) && tableWidget->item(r, 0)->text().toInt() == equipmentId) {
+                tableWidget->selectRow(r);
+                break;
+            }
+        }
+    });
+
+    dlg.exec();
 }

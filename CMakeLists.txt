@@ -11,21 +11,71 @@ qt_standard_project_setup()
 
 qt_add_executable(sportsEqSystem
     main.cpp
-    Sourses/MainWindow.cpp
     Include/MainWindow.h
-    mainwindow.ui
-    Sourses/SportEquipment.cpp
-    Sourses/RentalManager.cpp
+    Sourses/MainWindow.cpp
     Include/Exceptions.h
-    Include/TemplatesAndUtils.h
+    # Include/RentalException.h
+    # Sourses/RentalException.cpp
+    # Include/InvalidDataException.h
+    # Sourses/InvalidDataException.cpp
+    # Include/RentalStateException.h
+    # Sourses/RentalStateException.cpp
+    # Include/FileIOException.h
+    # Sourses/FileIOException.cpp
+
+    Include/Client.h
+    Sourses/Client.cpp
+    Include/Tariff.h
+    Sourses/Tariff.cpp
+    Include/ReturnCalculation.h
+    Sourses/ReturnCalculation.cpp
+
+    Include/EquipmentCategory.h
+    Sourses/EquipmentCategory.cpp
+    Include/WinterCategory.h
+    Sourses/WinterCategory.cpp
+    Include/CyclingCategory.h
+    Sourses/CyclingCategory.cpp
+    Include/WaterCategory.h
+    Sourses/WaterCategory.cpp
+
+    Include/EquipmentState.h
+    Sourses/EquipmentState.cpp
+    Include/AvailableState.h
+    Sourses/AvailableState.cpp
+    Include/RentedState.h
+    Sourses/RentedState.cpp
+
     Include/SportEquipment.h
-    Include/RentalManager.h
-    Include/FileManager.h
-    Sourses/FileManager.cpp
+    Sourses/SportEquipment.cpp
+    Include/Rental.h
+    Sourses/Rental.cpp
+
+    Include/IEquipmentRepository.h
+    Include/EquipmentRepository.h
+    Sourses/EquipmentRepository.cpp
+    Include/IRentalRepository.h
+    Include/RentalRepository.h
+    Sourses/RentalRepository.cpp
+
+    Include/OperationLogger.h
+    Sourses/OperationLogger.cpp
+    Include/IStateStorage.h
+    Include/FileStateStorage.h
+    Sourses/FileStateStorage.cpp
+    Include/FileLogWriter.h
+    Sourses/FileLogWriter.cpp
+    Include/IReportGenerator.h
+    Include/TextReportGenerator.h
+    Sourses/TextReportGenerator.cpp
+
+    Include/RentalService.h
+    Sourses/RentalService.cpp
 )
 target_include_directories(sportsEqSystem PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/Sourses
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sourses/MainWindow.cpp
 )
 
 target_link_libraries(sportsEqSystem PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
