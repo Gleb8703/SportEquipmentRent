@@ -12,6 +12,7 @@
 #include "SportEquipment.h"
 #include "ReturnCalculation.h"
 #include "Exceptions.h"
+#include "LoginDialog.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -324,7 +325,32 @@ MainWindow::MainWindow(QWidget *parent)
     refreshAllViews();
     updateSelectionActions();
 }
+MainWindow::MainWindow(std::shared_ptr<AuthService> authSvc, QWidget *parent)
+    : QMainWindow(parent), authService(std::move(authSvc)) {
+    QDir appDir(QCoreApplication::applicationDirPath());
+    std::string statePath = appDir.filePath("sportsEq_state.txt").toStdString();
+    std::string logPath = appDir.filePath("sportsEq_log.txt").toStdString();
 
+    auto eqRepo = std::make_shared<EquipmentRepository>();
+    auto rRepo = std::make_shared<RentalRepository>();
+    auto storage = std::make_shared<FileStateStorage>(statePath);
+    auto reportGen = std::make_shared<TextReportGenerator>();
+    auto logWriter = std::make_shared<FileLogWriter>(logPath);
+
+    rentalService = std::make_shared<RentalService>(eqRepo, rRepo, storage, reportGen, logWriter);
+    rentalService->initializeOrLoad();
+
+    if (authService && authService->getCurrentUser()) {
+        rentalService->recordSystemMessage("Вход в систему: " + authService->getCurrentUser()->getFormattedLabel());
+    }
+
+    calendarStartDate = QDate::currentDate().addDays(-2);
+    setupUI();
+    applyStylesheet();
+    applyRolePermissions();
+    refreshAllViews();
+    updateSelectionActions();
+}
 void MainWindow::closeEvent(QCloseEvent *event) {
     if (rentalService) {
         try {
@@ -369,6 +395,17 @@ void MainWindow::setupUI() {
     headerLay->addWidget(appTitleLabel);
     headerLay->addStretch();
 
+    currentUserLabel = new QLabel();
+    currentUserLabel->setStyleSheet("color: #cbd5e1; font-size: 12px; font-weight: 600; background: transparent;");
+
+    logoutBtn = new QPushButton("Сменить пользователя");
+    logoutBtn->setObjectName("secondaryBtn");
+    logoutBtn->setStyleSheet("padding: 4px 10px; font-size: 12px;");
+
+    headerLay->addWidget(currentUserLabel);
+    headerLay->addWidget(logoutBtn);
+    connect(logoutBtn, &QPushButton::clicked, this, &MainWindow::onLogoutOrSwitchUser);
+
     outerLayout->addWidget(topHeaderBar);
 
     QHBoxLayout* rootLayout = new QHBoxLayout();
@@ -389,8 +426,8 @@ void MainWindow::setupUI() {
     navList->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navList->setFrameShape(QFrame::NoFrame);
     navList->setFocusPolicy(Qt::NoFocus);
-    navList->addItem("Прокат и каталог");
-    navList->addItem("Редактирование и добавление");
+    navList->addItem("Прокат");
+    navList->addItem("Каталог");
     navList->addItem("Календарь аренды");
     navList->addItem("Финансы");
     navList->addItem("Журнал событий");
@@ -1512,9 +1549,12 @@ void MainWindow::updateSelectionActions() {
             .arg(statusHtml)
     );
 
-    rentBtn->setEnabled(!rented);
-    returnBtn->setEnabled(rented);
-    removeBtn->setEnabled(item->canBeRemoved());
+    bool canRentReturn = authService && authService->hasPermission(Permission::RentAndReturn);
+    bool canRemove     = authService && authService->hasPermission(Permission::RemoveEquipment);
+
+    rentBtn->setEnabled(canRentReturn && !rented);
+    returnBtn->setEnabled(canRentReturn && rented);
+    removeBtn->setEnabled(canRemove && item->canBeRemoved());
 }
 
 int MainWindow::getSelectedEquipmentId(QTableWidget* targetTable) const {
@@ -2427,7 +2467,6 @@ void MainWindow::setupFinancePage(QWidget* page) {
     topLay->addWidget(createReportFinBtn);
     mainLay->addWidget(topBar);
 
-    // Карточки ключевых метрик
     QGridLayout* kpiGrid = new QGridLayout();
     kpiGrid->setSpacing(10);
 
@@ -2455,7 +2494,6 @@ void MainWindow::setupFinancePage(QWidget* page) {
     kpiGrid->addWidget(makeKpiCard("Завершённых операций", finCompletedCountLabel), 0, 3);
     mainLay->addLayout(kpiGrid);
 
-    // Диаграммы: круговая по категориям + помесячный график (Дек — Ноя)
     QHBoxLayout* chartsLay = new QHBoxLayout();
     chartsLay->setSpacing(12);
 
@@ -2581,7 +2619,7 @@ void MainWindow::onCompareWithPreviousMonth() {
             double pct = (diffRevenue / prevRevenue) * 100.0;
             diffText = QString("+%1 Br (+%2%)").arg(diffRevenue, 0, 'f', 2).arg(pct, 0, 'f', 1);
         } else {
-            diffText = QString("+%1 Br (новый рост)").arg(diffRevenue, 0, 'f', 2);
+            diffText = QString("+%1 Br").arg(diffRevenue, 0, 'f', 2);
         }
     } else if (diffRevenue < -0.005) {
         diffColor = "#dc2626";
@@ -2702,5 +2740,90 @@ void MainWindow::onCreateReport() {
         );
     } catch (const std::exception& e) {
         QMessageBox::critical(this, "Ошибка создания отчёта", e.what());
+    }
+}
+void MainWindow::applyRolePermissions() {
+    const User* user = authService ? authService->getCurrentUser() : nullptr;
+    if (currentUserLabel) {
+        currentUserLabel->setText(
+            user ? QString::fromStdString(user->getFormattedLabel()) : "Гость"
+        );
+    }
+
+    bool canRental     = authService && authService->hasPermission(Permission::ViewRental);
+    bool canEdit       = authService && authService->hasPermission(Permission::EditEquipment);
+    bool canCalendar   = authService && authService->hasPermission(Permission::ViewCalendar);
+    bool canFinance    = authService && authService->hasPermission(Permission::ViewFinance);
+    bool canRentReturn = authService && authService->hasPermission(Permission::RentAndReturn);
+    bool canRemove     = authService && authService->hasPermission(Permission::RemoveEquipment);
+    bool canReport     = authService && authService->hasPermission(Permission::ExportReport);
+
+    if (navList && navList->count() >= 5) {
+        const bool tabAllowed[5] = {
+            canRental,   // 0: Прокат и каталог
+            canEdit,     // 1: Редактирование и добавление
+            canCalendar, // 2: Календарь аренды
+            canFinance,  // 3: Финансы
+            true         // 4: Журнал событий
+        };
+
+        for (int i = 0; i < 5; ++i) {
+            if (auto* item = navList->item(i)) {
+                item->setHidden(!tabAllowed[i]);
+            }
+        }
+
+        int curRow = navList->currentRow();
+        if (curRow < 0 || curRow >= 5 || !tabAllowed[curRow]) {
+            for (int i = 0; i < 5; ++i) {
+                if (tabAllowed[i]) {
+                    navList->setCurrentRow(i);
+                    pagesStack->setCurrentIndex(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (addEquipmentBtn) addEquipmentBtn->setEnabled(canEdit);
+    if (editTableWidget) {
+        editTableWidget->setEditTriggers(
+            canEdit
+                ? (QAbstractItemView::CurrentChanged | QAbstractItemView::DoubleClicked | QAbstractItemView::SelectedClicked)
+                : QAbstractItemView::NoEditTriggers
+        );
+    }
+    if (createReportFinBtn) createReportFinBtn->setEnabled(canReport);
+
+    if (!canRentReturn) {
+        if (rentBtn) rentBtn->setEnabled(false);
+        if (returnBtn) returnBtn->setEnabled(false);
+    }
+    if (!canRemove && removeBtn) {
+        removeBtn->setEnabled(false);
+    }
+    updateSelectionActions();
+}
+
+void MainWindow::onLogoutOrSwitchUser() {
+    if (!authService) return;
+    const User* prev = authService->getCurrentUser();
+    if (prev && rentalService) {
+        rentalService->recordSystemMessage("Выход из системы: " + prev->getFormattedLabel());
+        rentalService->saveState();
+    }
+    authService->logout();
+    hide();
+
+    LoginDialog dlg(*authService, this);
+    if (dlg.exec() == QDialog::Accepted && authService->isAuthenticated()) {
+        if (rentalService) {
+            rentalService->recordSystemMessage("Вход в систему: " + authService->getCurrentUser()->getFormattedLabel());
+        }
+        applyRolePermissions();
+        refreshAllViews();
+        show();
+    } else {
+        close();
     }
 }

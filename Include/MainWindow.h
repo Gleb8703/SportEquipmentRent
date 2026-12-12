@@ -20,6 +20,7 @@
 #include <vector>
 #include <utility>
 #include "RentalService.h"
+#include "AuthService.h"
 
 class CategoryPieChartWidget;
 class MonthlyRevenueChartWidget;
@@ -30,11 +31,13 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override = default;
+    explicit MainWindow(std::shared_ptr<AuthService> authService, QWidget *parent = nullptr);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
+    void onLogoutOrSwitchUser();
     void onToggleMenu();
     void onNavChanged(int index);
     void onCategoryChanged(int index);
@@ -57,6 +60,12 @@ private slots:
     void onCompareWithPreviousMonth();
 
 private:
+    std::shared_ptr<AuthService> authService;
+    QLabel* currentUserLabel = nullptr;
+    QPushButton* logoutBtn = nullptr;
+    QPushButton* createReportFinBtn = nullptr;
+    QPushButton* addEquipmentBtn = nullptr;
+
     std::shared_ptr<RentalService> rentalService;
     bool sortAscending = true;
     bool isPopulatingEditTable = false;
@@ -115,6 +124,8 @@ private:
     // --- Страница 4: Журнал событий ---
     QTextEdit* logTextEdit;
 
+    void applyRolePermissions();
+    
     void setupUI();
     void setupRentalPage(QWidget* page);
     void setupEditPage(QWidget* page);

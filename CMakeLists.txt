@@ -71,6 +71,15 @@ qt_add_executable(sportsEqSystem
 
     Include/RentalService.h
     Sourses/RentalService.cpp
+
+    Include/UserRole.h
+    Include/User.h
+    Include/AuthService.h
+    Include/LoginDialog.h
+
+    Sourses/User.cpp
+    Sourses/AuthService.cpp
+    Sourses/LoginDialog.cpp
 )
 target_include_directories(sportsEqSystem PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Include
