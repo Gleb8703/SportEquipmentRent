@@ -266,3 +266,22 @@ void RentalService::setEquipmentImage(int id, const std::string& imagePath) {
                " (" + item->getFullTitle() + ")");
     flushLogs();
 }
+
+void RentalService::updateClient(const std::string& originalFullName,
+                               const std::string& newFullName,
+                               const std::string& newPhone,
+                               const std::string& newEmail) {
+    if (!rentalRepo) {
+        throw InvalidDataException("Репозиторий аренды не задан.");
+    }
+    if (newFullName.empty()) {
+        throw InvalidDataException("Имя клиента не может быть пустым.");
+    }
+
+    Client updated(newFullName, newPhone, newEmail);
+    rentalRepo->saveClient(updated);
+
+    logger.log("Обновлены данные клиента: " + updated.getFormattedSummary() +
+               (originalFullName != newFullName ? " (было: " + originalFullName + ")" : ""));
+    flushLogs();
+}

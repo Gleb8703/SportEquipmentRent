@@ -105,7 +105,8 @@ void FileStateStorage::save(const IEquipmentRepository& equipmentRepo,
                 << escape(item->getCurrentClient().getPhone()) << "\t"
                 << escape(item->getCurrentClient().getEmail()) << "\t"
                 << static_cast<long long>(item->getRentStartTime()) << "\t"
-                << escape(item->getImagePath()) << "\n";
+                << escape(item->getImagePath()) << "\t"
+                << item->getCostPrice() << "\n";
         }
 
         out << "[CLIENTS]\n";
@@ -225,7 +226,8 @@ void FileStateStorage::load(IEquipmentRepository& equipmentRepo,
             }
 
             std::string imgPath = (cols.size() >= 14) ? cols[13] : "";
-            auto item = std::make_shared<SportEquipment>(id, mfg, title, Tariff(rate, dep), cat, imgPath);
+            double costPrice = (cols.size() >= 15 && !cols[14].empty()) ? std::stod(cols[14]) : 0.0;
+            auto item = std::make_shared<SportEquipment>(id, mfg, title, Tariff(rate, dep), cat, imgPath, costPrice);
             if (rented && !cName.empty()) {
                 Client cl(cName, cPhone, cEmail);
                 item->setState(std::make_shared<RentedState>(cl, startTs));

@@ -34,7 +34,8 @@ public:
     int getNextEquipmentId() const;
     std::shared_ptr<SportEquipment> findEquipment(int id) const;
     const std::vector<std::shared_ptr<SportEquipment>>& getAllEquipment() const;
-
+    const IEquipmentRepository& getEquipmentRepo() const { return *equipmentRepo; }
+    const IRentalRepository& getRentalRepo() const { return *rentalRepo; }
     void addEquipment(const std::shared_ptr<SportEquipment>& item);
     void updateEquipment(int id,
                          const std::string& manufacturer,
@@ -63,6 +64,10 @@ public:
     void saveState();
     std::string createTextReport(const std::string& outputFilePath);
     void setEquipmentImage(int id, const std::string& imagePath);
+    void updateClient(const std::string& originalFullName,
+                      const std::string& newFullName,
+                      const std::string& newPhone,
+                      const std::string& newEmail);
 };
 
 #endif // RENTALSERVICE_H

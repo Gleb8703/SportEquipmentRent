@@ -80,6 +80,10 @@ qt_add_executable(sportsEqSystem
     Sourses/User.cpp
     Sourses/AuthService.cpp
     Sourses/LoginDialog.cpp
+
+    Sourses/PdfReportGenerator.cpp
+
+    Include/PdfReportGenerator.h
 )
 target_include_directories(sportsEqSystem PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Include

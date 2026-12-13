@@ -16,6 +16,7 @@ private:
     std::string name;
     std::string imagePath;
     Tariff tariff;
+    double costPrice = 0.0;
     std::shared_ptr<EquipmentCategory> category;
     std::shared_ptr<EquipmentState> state;
 
@@ -27,7 +28,11 @@ public:
                    const std::string& name,
                    const Tariff& tariff,
                    std::shared_ptr<EquipmentCategory> category,
-                   const std::string& imagePath = "");
+                   const std::string& imagePath = "",
+                   double costPrice = 0.0);
+
+    double getCostPrice() const { return costPrice; }
+    void setCostPrice(double price);
 
     int getId() const { return id; }
     const std::string& getManufacturer() const { return manufacturer; }

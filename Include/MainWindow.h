@@ -46,7 +46,8 @@ private slots:
     void onRemoveEquipment();
     void onRentEquipment();
     void onReturnEquipment();
-    void onShowClientHistory();
+    void onClientsTableItemChanged(QTableWidgetItem* item);
+    void onOpenClientHistory(const QString& clientName);
     void onSortByPrice();
     void onFilterChanged();
     void onResetFilters();
@@ -58,6 +59,9 @@ private slots:
     void onCalendarCellClicked(int row, int column);
     void onViewOrAddEquipmentImage(int equipmentId);
     void onCompareWithPreviousMonth();
+    void onOpenOrderDetails(int equipmentId);
+    void onCreatePdfReport();
+    
 
 private:
     std::shared_ptr<AuthService> authService;
@@ -121,10 +125,20 @@ private:
     MonthlyRevenueChartWidget* finMonthlyChart;
     QTableWidget* finOperationsTable;
 
-    // --- Страница 4: Журнал событий ---
     QTextEdit* logTextEdit;
+    QDoubleSpinBox* costPriceSpin = nullptr;
+    QLabel* finTotalCostLabel = nullptr;
+    QLabel* finNetProfitLabel = nullptr;
+    QPushButton* createPdfReportBtn = nullptr;
 
     void applyRolePermissions();
+    
+    QTableWidget* clientsTable = nullptr;
+    QLineEdit* clientSearchEdit = nullptr;
+    QComboBox* clientActiveFilterCombo = nullptr;
+
+    void setupClientsPage(QWidget* page);
+    void refreshClientsTable();
     
     void setupUI();
     void setupRentalPage(QWidget* page);
@@ -145,6 +159,9 @@ private:
     void showValidationError(QLineEdit* edit, QLabel* errorLabel, const QString& message);
     void updateSelectionActions();
     int getSelectedEquipmentId(QTableWidget* targetTable = nullptr) const;
+
+    void showOrderDetailsDialog(int equipmentId, const std::vector<Rental>& rentals, const QDate& contextDate);
+    
     QString getSelectedRenterName() const;
 
     QWidget* createRowImageButtonWidget(int equipmentId, bool hasImage);

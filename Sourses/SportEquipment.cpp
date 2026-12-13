@@ -22,7 +22,8 @@ SportEquipment::SportEquipment(int id,
                                const std::string& name,
                                const Tariff& tariff,
                                std::shared_ptr<EquipmentCategory> category,
-                               const std::string& imagePath)
+                               const std::string& imagePath,
+                               double costPrice)
     : id(id), tariff(tariff), category(category), state(std::make_shared<AvailableState>()) {
     if (id <= 0) {
         throw InvalidDataException("ID инвентаря должен быть положительным числом.");
@@ -33,6 +34,14 @@ SportEquipment::SportEquipment(int id,
     setManufacturer(manufacturer);
     setName(name);
     setImagePath(imagePath);
+    setCostPrice(costPrice);
+}
+
+void SportEquipment::setCostPrice(double price) {
+    if (price < 0.0) {
+        throw InvalidDataException("Себестоимость не может быть отрицательной.");
+    }
+    costPrice = price;
 }
 
 void SportEquipment::setImagePath(const std::string& path) {
