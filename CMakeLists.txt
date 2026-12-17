@@ -4,8 +4,9 @@ project(sportsEqSystem VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 qt_standard_project_setup()
 
@@ -84,14 +85,20 @@ qt_add_executable(sportsEqSystem
     Sourses/PdfReportGenerator.cpp
 
     Include/PdfReportGenerator.h
+
+    Sourses/WeatherService.cpp
+    Include/WeatherService.h
 )
+
 target_include_directories(sportsEqSystem PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/Sourses
-    ${CMAKE_CURRENT_SOURCE_DIR}/Sourses/MainWindow.cpp
 )
 
-target_link_libraries(sportsEqSystem PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+target_link_libraries(sportsEqSystem PRIVATE
+    Qt${QT_VERSION_MAJOR}::Widgets
+    Qt${QT_VERSION_MAJOR}::Network
+)
 
 set_target_properties(sportsEqSystem PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}

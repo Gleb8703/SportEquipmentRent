@@ -21,6 +21,7 @@
 #include <utility>
 #include "RentalService.h"
 #include "AuthService.h"
+#include "WeatherService.h"
 
 class CategoryPieChartWidget;
 class MonthlyRevenueChartWidget;
@@ -61,7 +62,11 @@ private slots:
     void onCompareWithPreviousMonth();
     void onOpenOrderDetails(int equipmentId);
     void onCreatePdfReport();
-    
+    void onWeatherCityChanged(int index);
+    void onWeatherModeChanged(int index);
+    void onRefreshWeatherClicked();
+    void onWeatherUpdated(const WeatherSnapshot& snapshot);
+    void onWeatherError(const QString& errorMessage);
 
 private:
     std::shared_ptr<AuthService> authService;
@@ -136,6 +141,14 @@ private:
     QTableWidget* clientsTable = nullptr;
     QLineEdit* clientSearchEdit = nullptr;
     QComboBox* clientActiveFilterCombo = nullptr;
+
+    // --- Погода под кнопками проката ---
+    WeatherService* weatherService = nullptr;
+    QComboBox* weatherCityCombo = nullptr;
+    QComboBox* weatherModeCombo = nullptr;
+    QPushButton* refreshWeatherBtn = nullptr;
+    QLabel* weatherSummaryLabel = nullptr;
+    QLabel* weatherFactorLabel = nullptr;
 
     void setupClientsPage(QWidget* page);
     void refreshClientsTable();

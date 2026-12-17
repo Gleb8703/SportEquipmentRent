@@ -42,6 +42,7 @@ void RentalRepository::completeActiveRental(int equipmentId,
     for (auto it = clientVec.rbegin(); it != clientVec.rend(); ++it) {
         if (!it->isCompleted() && it->getEquipmentId() == equipmentId) {
             it->completeRental(actualHours, endTimestamp);
+            it->setTotalCost(finalCost);
             break;
         }
     }
@@ -49,7 +50,7 @@ void RentalRepository::completeActiveRental(int equipmentId,
     for (auto it = allRentals.rbegin(); it != allRentals.rend(); ++it) {
         if (!it->isCompleted() && it->getEquipmentId() == equipmentId && it->getClient().getFullName() == clientName) {
             it->completeRental(actualHours, endTimestamp);
-            (void)finalCost;
+            it->setTotalCost(finalCost);
             break;
         }
     }

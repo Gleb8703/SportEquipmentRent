@@ -322,10 +322,15 @@ MainWindow::MainWindow(QWidget *parent)
 
     calendarStartDate = QDate::currentDate().addDays(-2);
     setupUI();
+    weatherService = new WeatherService(this);
+    connect(weatherService, &WeatherService::weatherUpdated, this, &MainWindow::onWeatherUpdated);
+    connect(weatherService, &WeatherService::weatherError, this, &MainWindow::onWeatherError);
+    weatherService->requestWeather();
     applyStylesheet();
     refreshAllViews();
     updateSelectionActions();
 }
+
 MainWindow::MainWindow(std::shared_ptr<AuthService> authSvc, QWidget *parent)
     : QMainWindow(parent), authService(std::move(authSvc)) {
     QDir appDir(QCoreApplication::applicationDirPath());
@@ -347,11 +352,16 @@ MainWindow::MainWindow(std::shared_ptr<AuthService> authSvc, QWidget *parent)
 
     calendarStartDate = QDate::currentDate().addDays(-2);
     setupUI();
+    weatherService = new WeatherService(this);
+    connect(weatherService, &WeatherService::weatherUpdated, this, &MainWindow::onWeatherUpdated);
+    connect(weatherService, &WeatherService::weatherError, this, &MainWindow::onWeatherError);
+    weatherService->requestWeather();
     applyStylesheet();
     applyRolePermissions();
     refreshAllViews();
     updateSelectionActions();
 }
+
 void MainWindow::closeEvent(QCloseEvent *event) {
     if (rentalService) {
         try {
@@ -710,6 +720,41 @@ void MainWindow::setupRentalPage(QWidget* page) {
     actionsLayout->addWidget(removeBtn);
     opsLayout->addWidget(actionsBox);
 
+    QGroupBox* weatherBox = new QGroupBox("Погода и ценовой фактор");
+    QVBoxLayout* weatherLay = new QVBoxLayout(weatherBox);
+    weatherLay->setSpacing(6);
+
+    weatherCityCombo = new QComboBox();
+    for (const auto& city : WeatherService::presetCities()) {
+        weatherCityCombo->addItem(city.name);
+    }
+
+    weatherModeCombo = new QComboBox();
+    weatherModeCombo->addItem(WeatherService::modeDisplayName(WeatherMode::LiveApi), static_cast<int>(WeatherMode::LiveApi));
+    weatherModeCombo->addItem(WeatherService::modeDisplayName(WeatherMode::DemoSnowfall), static_cast<int>(WeatherMode::DemoSnowfall));
+    weatherModeCombo->addItem(WeatherService::modeDisplayName(WeatherMode::DemoPrecipitation), static_cast<int>(WeatherMode::DemoPrecipitation));
+    weatherModeCombo->addItem(WeatherService::modeDisplayName(WeatherMode::DemoSunnyHot), static_cast<int>(WeatherMode::DemoSunnyHot));
+    weatherModeCombo->addItem(WeatherService::modeDisplayName(WeatherMode::DemoNormal), static_cast<int>(WeatherMode::DemoNormal));
+
+    refreshWeatherBtn = new QPushButton("Обновить погоду");
+    refreshWeatherBtn->setObjectName("secondaryBtn");
+
+    weatherSummaryLabel = new QLabel("Минск: загрузка...");
+    weatherSummaryLabel->setWordWrap(true);
+
+    weatherFactorLabel = new QLabel("Выберите позицию для просмотра фактора");
+    weatherFactorLabel->setWordWrap(true);
+    weatherFactorLabel->setStyleSheet("font-weight: 600; color: #2563eb;");
+
+    weatherLay->addWidget(new QLabel("Город:"));
+    weatherLay->addWidget(weatherCityCombo);
+    weatherLay->addWidget(new QLabel("Режим / сценарий:"));
+    weatherLay->addWidget(weatherModeCombo);
+    weatherLay->addWidget(weatherSummaryLabel);
+    weatherLay->addWidget(weatherFactorLabel);
+    weatherLay->addWidget(refreshWeatherBtn);
+
+    opsLayout->addWidget(weatherBox);
     opsLayout->addStretch();
     splitter->addWidget(opsPanel);
     splitter->setStretchFactor(0, 4);
@@ -726,6 +771,13 @@ void MainWindow::setupRentalPage(QWidget* page) {
     connect(filterCategoryCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
     connect(resetFilterBtn, &QPushButton::clicked, this, &MainWindow::onResetFilters);
     connect(tableWidget, &QTableWidget::itemSelectionChanged, this, &MainWindow::updateSelectionActions);
+
+    connect(weatherCityCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onWeatherCityChanged);
+    connect(weatherModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onWeatherModeChanged);
+    connect(refreshWeatherBtn, &QPushButton::clicked,
+            this, &MainWindow::onRefreshWeatherClicked);
 }
 
 void MainWindow::setupLogPage(QWidget* page) {
@@ -1267,8 +1319,13 @@ void MainWindow::refreshRentalTable() {
         tableWidget->setItem(row, 1, new QTableWidgetItem(category));
         tableWidget->setItem(row, 2, new QTableWidgetItem(manufacturer));
         tableWidget->setItem(row, 3, new QTableWidgetItem(name));
-        tableWidget->setItem(row, 4, new QTableWidgetItem(QString::number(item->getHourlyRate(), 'f', 2)));
-        tableWidget->setItem(row, 5, new QTableWidgetItem(QString::number(item->getDeposit(), 'f', 2)));
+        double baseRate = item->getHourlyRate();
+        double mult = weatherService ? weatherService->factorForCategory(category).multiplier : 1.0;
+        double adjRate = baseRate * mult;
+        QString rateText = (std::abs(mult - 1.0) > 1e-6)
+            ? QString("%1 (%2)").arg(adjRate, 0, 'f', 2).arg(weatherService->factorForCategory(category).badgeText)
+            : QString::number(baseRate, 'f', 2);
+        tableWidget->setItem(row, 4, new QTableWidgetItem(rateText));        tableWidget->setItem(row, 5, new QTableWidgetItem(QString::number(item->getDeposit(), 'f', 2)));
         tableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecsDescription())));
 
         QTableWidgetItem* statusItem = new QTableWidgetItem(QString::fromStdString(item->getStatusLabel()));
@@ -1923,10 +1980,16 @@ void MainWindow::onRentEquipment() {
         return;
     }
 
+    QString catName = QString::fromStdString(item->getCategoryName());
+    PriceFactorInfo factorInfo = weatherService
+        ? weatherService->factorForCategory(catName)
+        : PriceFactorInfo{};
+    double mult = factorInfo.multiplier;
+
     QDialog dlg(this);
     dlg.setWindowTitle("Выдача инвентаря в прокат");
-    dlg.resize(520, 410);
-    dlg.setMinimumSize(490, 390);
+    dlg.resize(520, 440);
+    dlg.setMinimumSize(490, 410);
     dlg.setStyleSheet(R"(
         QDialog {
             background-color: #ffffff;
@@ -2016,11 +2079,31 @@ void MainWindow::onRentEquipment() {
     hoursInput->setValue(2);
     hoursInput->setSuffix(" ч.");
 
+    QLabel* factorPreviewLabel = new QLabel(
+        QString("<b>%1</b> <span style='color:#475569;'>(%2)</span>")
+            .arg(factorInfo.badgeText.toHtmlEscaped())
+            .arg(factorInfo.reasonText.toHtmlEscaped()),
+        &dlg
+    );
+    factorPreviewLabel->setWordWrap(true);
+
     QLabel* estCostLabel = new QLabel(&dlg);
-    auto updateCostPreview = [item, hoursInput, estCostLabel]() {
+    estCostLabel->setWordWrap(true);
+
+    auto updateCostPreview = [item, hoursInput, estCostLabel, mult]() {
         try {
-            double cost = item->calculateCost(hoursInput->value());
-            estCostLabel->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
+            double baseCost = item->calculateCost(hoursInput->value());
+            double finalCost = baseCost * mult;
+            if (std::abs(mult - 1.0) > 1e-6) {
+                estCostLabel->setText(
+                    QString("<b>%1 Br</b> <span style='color:#64748b;'>(базовая: %2 Br, коэфф.: %3)</span>")
+                        .arg(finalCost, 0, 'f', 2)
+                        .arg(baseCost, 0, 'f', 2)
+                        .arg(mult, 0, 'f', 2)
+                );
+            } else {
+                estCostLabel->setText(QString("<b>%1 Br</b>").arg(finalCost, 0, 'f', 2));
+            }
         } catch (...) {
             estCostLabel->setText("—");
         }
@@ -2035,6 +2118,7 @@ void MainWindow::onRentEquipment() {
     form->addRow("Телефон:", phoneBox);
     form->addRow("Эл. почта:", emailBox);
     form->addRow("Срок:", hoursInput);
+    form->addRow("Погодный фактор:", factorPreviewLabel);
     form->addRow("Расчётная сумма:", estCostLabel);
     mainLay->addLayout(form);
 
@@ -2107,7 +2191,7 @@ void MainWindow::onRentEquipment() {
             phoneInput->text().trimmed().toStdString(),
             emailInput->text().trimmed().toStdString()
         );
-        rentalService->rentEquipment(id, client, hoursInput->value());
+        rentalService->rentEquipment(id, client, hoursInput->value(), mult);
         refreshAllViews();
     } catch (const RentalException& e) {
         QMessageBox::warning(this, "Ошибка проката", e.what());
@@ -2122,12 +2206,18 @@ void MainWindow::onReturnEquipment() {
         return;
     }
 
+    QString catName = QString::fromStdString(item->getCategoryName());
+    PriceFactorInfo factorInfo = weatherService
+        ? weatherService->factorForCategory(catName)
+        : PriceFactorInfo{};
+    double mult = factorInfo.multiplier;
+
     int suggestedHours = rentalService->estimateElapsedHours(id);
 
     QDialog dlg(this);
     dlg.setWindowTitle("Приёмка инвентаря и расчёт");
-    dlg.resize(520, 390);
-    dlg.setMinimumSize(490, 360);
+    dlg.resize(520, 420);
+    dlg.setMinimumSize(490, 390);
     dlg.setStyleSheet(R"(
         QDialog {
             background-color: #ffffff;
@@ -2162,19 +2252,40 @@ void MainWindow::onReturnEquipment() {
     clientLbl->setWordWrap(true);
     QLabel* depositLbl = new QLabel(QString("%1 Br").arg(item->getDeposit(), 0, 'f', 2));
 
+    QLabel* factorLbl = new QLabel(
+        QString("<b>%1</b> <span style='color:#475569;'>(%2)</span>")
+            .arg(factorInfo.badgeText.toHtmlEscaped())
+            .arg(factorInfo.reasonText.toHtmlEscaped()),
+        &dlg
+    );
+    factorLbl->setWordWrap(true);
+
     QSpinBox* hoursSpin = new QSpinBox(&dlg);
     hoursSpin->setRange(1, 500);
     hoursSpin->setValue(suggestedHours);
     hoursSpin->setSuffix(" ч.");
 
     QLabel* rentalCostLbl = new QLabel(&dlg);
+    rentalCostLbl->setWordWrap(true);
     QLabel* settlementLbl = new QLabel(&dlg);
     settlementLbl->setWordWrap(true);
 
-    auto refreshCalc = [item, hoursSpin, rentalCostLbl, settlementLbl]() {
-        double cost = item->calculateCost(hoursSpin->value());
+    auto refreshCalc = [item, hoursSpin, rentalCostLbl, settlementLbl, mult]() {
+        double baseCost = item->calculateCost(hoursSpin->value());
+        double cost = baseCost * mult;
         double dep = item->getDeposit();
-        rentalCostLbl->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
+
+        if (std::abs(mult - 1.0) > 1e-6) {
+            rentalCostLbl->setText(
+                QString("<b>%1 Br</b> <span style='color:#64748b;'>(базовая: %2 Br, коэфф.: %3)</span>")
+                    .arg(cost, 0, 'f', 2)
+                    .arg(baseCost, 0, 'f', 2)
+                    .arg(mult, 0, 'f', 2)
+            );
+        } else {
+            rentalCostLbl->setText(QString("<b>%1 Br</b>").arg(cost, 0, 'f', 2));
+        }
+
         if (cost > dep) {
             settlementLbl->setText(QString("<span style='color:#dc2626;font-weight:600;'>К доплате сверх залога: %1 Br</span>")
                                        .arg(cost - dep, 0, 'f', 2));
@@ -2192,6 +2303,7 @@ void MainWindow::onReturnEquipment() {
     form->addRow("Арендатор:", clientLbl);
     form->addRow("Внесённый залог:", depositLbl);
     form->addRow("Фактическое время:", hoursSpin);
+    form->addRow("Погодный фактор:", factorLbl);
     form->addRow("Стоимость аренды:", rentalCostLbl);
     form->addRow("Итог расчёта:", settlementLbl);
     mainLay->addLayout(form);
@@ -2208,14 +2320,16 @@ void MainWindow::onReturnEquipment() {
     if (dlg.exec() != QDialog::Accepted) return;
 
     try {
-        ReturnCalculation summary = rentalService->returnEquipment(id, hoursSpin->value());
+        ReturnCalculation summary = rentalService->returnEquipment(id, hoursSpin->value(), mult);
         refreshAllViews();
 
         QString msg = QString("Инвентарь принят.\n"
                               "Фактическое время: %1 ч.\n"
-                              "Стоимость аренды: %2 Br\n"
-                              "Внесённый залог: %3 Br\n")
+                              "Коэффициент: x%2\n"
+                              "Стоимость аренды: %3 Br\n"
+                              "Внесённый залог: %4 Br\n")
                           .arg(summary.getActualHours())
+                          .arg(mult, 0, 'f', 2)
                           .arg(summary.getRentalCost(), 0, 'f', 2)
                           .arg(summary.getDeposit(), 0, 'f', 2);
 
@@ -2230,78 +2344,6 @@ void MainWindow::onReturnEquipment() {
         QMessageBox::warning(this, "Ошибка возврата", e.what());
     }
 }
-
-// void MainWindow::onShowClientHistory() {
-//     auto clients = rentalService->getKnownClientNames();
-//     if (clients.empty()) {
-//         QMessageBox::information(this, "История клиентов", "История прокатов по клиентам пока пуста.");
-//         return;
-//     }
-
-//     QStringList clientList;
-//     int defaultIndex = 0;
-//     QString currentRenter = getSelectedRenterName();
-
-//     for (size_t i = 0; i < clients.size(); ++i) {
-//         QString qClient = QString::fromStdString(clients[i]);
-//         clientList << qClient;
-//         if (!currentRenter.isEmpty() && qClient == currentRenter) {
-//             defaultIndex = static_cast<int>(i);
-//         }
-//     }
-
-//     bool ok = false;
-//     QString chosenClient = QInputDialog::getItem(this, "История клиента",
-//                                                "Выберите клиента:", clientList, defaultIndex, false, &ok);
-//     if (!ok || chosenClient.isEmpty()) return;
-
-//     auto records = rentalService->getClientHistory(chosenClient.toStdString());
-//     Client info = rentalService->findClient(chosenClient.toStdString());
-
-//     QDialog dlg(this);
-//     dlg.setWindowTitle("История проката: " + chosenClient);
-//     dlg.resize(900, 440);
-//     QVBoxLayout* layout = new QVBoxLayout(&dlg);
-//     layout->setContentsMargins(16, 16, 16, 16);
-//     layout->setSpacing(10);
-
-//     QLabel* clientHeader = new QLabel(
-//         QString("<b>Клиент:</b> %1 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Телефон:</b> %2 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Эл. почта:</b> %3")
-//             .arg(chosenClient.toHtmlEscaped())
-//             .arg(QString::fromStdString(info.getPhone().empty() ? "-" : info.getPhone()).toHtmlEscaped())
-//             .arg(QString::fromStdString(info.getEmail().empty() ? "-" : info.getEmail()).toHtmlEscaped())
-//     );
-//     clientHeader->setStyleSheet("background-color: #ffffff; border: 1px solid #dbe2ea; border-radius: 6px; padding: 8px 12px;");
-//     layout->addWidget(clientHeader);
-
-//     QTableWidget* histTable = new QTableWidget(static_cast<int>(records.size()), 7, &dlg);
-//     histTable->setHorizontalHeaderLabels({
-//         "ID инв.", "Инвентарь", "Выдан", "Возврат", "Часов", "Залог (Br)", "Сумма (Br)"
-//     });
-//     histTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-//     histTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-//     histTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-//     histTable->setAlternatingRowColors(true);
-
-//     for (size_t i = 0; i < records.size(); ++i) {
-//         const auto& r = records[i];
-//         int row = static_cast<int>(i);
-//         histTable->setItem(row, 0, new QTableWidgetItem(QString::number(r.getEquipmentId())));
-//         histTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(r.getEquipmentTitle())));
-//         histTable->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(r.getFormattedStart())));
-//         histTable->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(r.getFormattedEnd())));
-//         histTable->setItem(row, 4, new QTableWidgetItem(QString::number(r.getHours())));
-//         histTable->setItem(row, 5, new QTableWidgetItem(QString::number(r.getTariff().getDeposit(), 'f', 2)));
-//         histTable->setItem(row, 6, new QTableWidgetItem(QString::number(r.getTotalCost(), 'f', 2)));
-//     }
-
-//     layout->addWidget(histTable);
-//     QPushButton* closeBtn = new QPushButton("Закрыть", &dlg);
-//     closeBtn->setObjectName("secondaryBtn");
-//     connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-//     layout->addWidget(closeBtn);
-//     dlg.exec();
-// }
 
 void MainWindow::onSortByPrice() {
     rentalService->sortEquipmentByPrice(sortAscending);
@@ -3233,5 +3275,56 @@ void MainWindow::onCreatePdfReport() {
         );
     } catch (const std::exception& e) {
         QMessageBox::critical(this, "Ошибка создания PDF-отчёта", e.what());
+    }
+}
+void MainWindow::onWeatherCityChanged(int index) {
+    if (!weatherService) return;
+    const auto& cities = WeatherService::presetCities();
+    if (index >= 0 && index < static_cast<int>(cities.size())) {
+        weatherService->setCity(cities[static_cast<size_t>(index)]);
+    }
+}
+
+void MainWindow::onWeatherModeChanged(int index) {
+    if (!weatherService || !weatherModeCombo) return;
+    int modeInt = weatherModeCombo->itemData(index).toInt();
+    weatherService->setMode(static_cast<WeatherMode>(modeInt));
+}
+
+void MainWindow::onRefreshWeatherClicked() {
+    if (weatherService) {
+        weatherService->requestWeather();
+    }
+}
+
+void MainWindow::onWeatherUpdated(const WeatherSnapshot& snapshot) {
+    if (weatherSummaryLabel) {
+        QString tempStr = snapshot.valid
+            ? QString("%1°C, %2").arg(snapshot.temperatureC, 0, 'f', 1).arg(snapshot.conditionText)
+            : snapshot.conditionText;
+        weatherSummaryLabel->setText(QString("<b>%1:</b> %2").arg(snapshot.cityName.toHtmlEscaped(), tempStr.toHtmlEscaped()));
+    }
+
+    int id = getSelectedEquipmentId(tableWidget);
+    auto item = (id > 0 && rentalService) ? rentalService->findEquipment(id) : nullptr;
+    if (weatherFactorLabel) {
+        if (item && weatherService) {
+            PriceFactorInfo pf = weatherService->factorForCategory(QString::fromStdString(item->getCategoryName()));
+            weatherFactorLabel->setText(QString("Фактор (%1): <b>%2</b><br><span style='font-weight:400;color:#475569;'>%3</span>")
+                                          .arg(QString::fromStdString(item->getCategoryName()).toHtmlEscaped(),
+                                               pf.badgeText.toHtmlEscaped(),
+                                               pf.reasonText.toHtmlEscaped()));
+        } else {
+            weatherFactorLabel->setText("Выберите позицию для просмотра фактора");
+        }
+    }
+
+    refreshRentalTable();
+    updateSelectionActions();
+}
+
+void MainWindow::onWeatherError(const QString& errorMessage) {
+    if (rentalService) {
+        rentalService->recordSystemMessage(errorMessage.toStdString());
     }
 }

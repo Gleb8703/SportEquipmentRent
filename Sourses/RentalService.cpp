@@ -110,7 +110,8 @@ int RentalService::estimateElapsedHours(int equipmentId) const {
 
 void RentalService::rentEquipment(int equipmentId,
                                   const Client& client,
-                                  int plannedHours) {
+                                  int plannedHours,
+                                  double priceMultiplier) {
     auto item = equipmentRepo->findById(equipmentId);
     if (!item) {
         throw InvalidDataException("Инвентарь не найден.");
@@ -118,24 +119,28 @@ void RentalService::rentEquipment(int equipmentId,
     if (plannedHours <= 0) {
         throw InvalidDataException("Планируемый срок аренды должен быть больше нуля.");
     }
+    if (priceMultiplier <= 0.0) {
+        throw InvalidDataException("Коэффициент стоимости должен быть положительным.");
+    }
 
     std::time_t now = std::time(nullptr);
     item->rentOut(client, now);
 
-    double estCost = item->calculateCost(plannedHours);
+    double estCost = item->calculateCost(plannedHours) * priceMultiplier;
     Rental rental(equipmentId, item->getFullTitle(), client, item->getTariff(), now, plannedHours);
+    rental.setTotalCost(estCost);
     rentalRepo->addRental(rental);
 
     logger.log("Выдан в прокат: " + item->getFullTitle() +
                " -> Клиент: " + client.getFullName() +
-               " (тел: " + client.getPhone() +
-               ", email: " + client.getEmail() +
-               ", залог " + fmtNum(item->getDeposit()) + " Br, план " +
-               std::to_string(plannedHours) + " ч. / ~" + fmtNum(estCost) + " Br)");
+               " (коэфф.: x" + fmtNum(priceMultiplier) +
+               ", план " + std::to_string(plannedHours) + " ч. / " + fmtNum(estCost) + " Br)");
     flushLogs();
 }
 
-ReturnCalculation RentalService::returnEquipment(int equipmentId, int actualHours) {
+ReturnCalculation RentalService::returnEquipment(int equipmentId,
+                                                 int actualHours,
+                                                 double priceMultiplier) {
     auto item = equipmentRepo->findById(equipmentId);
     if (!item) {
         throw InvalidDataException("Инвентарь не найден.");
@@ -146,10 +151,13 @@ ReturnCalculation RentalService::returnEquipment(int equipmentId, int actualHour
     if (actualHours <= 0) {
         throw InvalidDataException("Фактическое время аренды должно быть больше нуля.");
     }
+    if (priceMultiplier <= 0.0) {
+        throw InvalidDataException("Коэффициент стоимости должен быть положительным.");
+    }
 
     Client client = item->getCurrentClient();
     std::string title = item->getFullTitle();
-    double cost = item->calculateCost(actualHours);
+    double cost = item->calculateCost(actualHours) * priceMultiplier;
     double deposit = item->getDeposit();
     double refund = item->getTariff().calculateDepositRefund(cost);
     double extra = item->getTariff().calculateExtraPayment(cost);
@@ -162,7 +170,8 @@ ReturnCalculation RentalService::returnEquipment(int equipmentId, int actualHour
 
     logger.log("Возврат: " + title +
                " от " + client.getFullName() +
-               " (факт: " + std::to_string(actualHours) + " ч., аренда: " + fmtNum(cost) +
+               " (коэфф.: x" + fmtNum(priceMultiplier) +
+               ", факт: " + std::to_string(actualHours) + " ч., аренда: " + fmtNum(cost) +
                " Br, залог: " + fmtNum(deposit) + " Br, к возврату: " + fmtNum(refund) +
                " Br, доплата: " + fmtNum(extra) + " Br)");
     flushLogs();

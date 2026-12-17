@@ -49,8 +49,11 @@ public:
     int estimateElapsedHours(int equipmentId) const;
     void rentEquipment(int equipmentId,
                        const Client& client,
-                       int plannedHours);
-    ReturnCalculation returnEquipment(int equipmentId, int actualHours);
+                       int plannedHours,
+                       double priceMultiplier = 1.0);
+    ReturnCalculation returnEquipment(int equipmentId,
+                                      int actualHours,
+                                      double priceMultiplier = 1.0);
 
     std::vector<std::string> getKnownClientNames() const;
     Client findClient(const std::string& fullName) const;

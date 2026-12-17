@@ -54,6 +54,8 @@ double totalCost;
     std::string getFormattedEnd() const;
 
     ReturnCalculation completeRental(int actualHours, std::time_t actualEndTime);
+
+    void setTotalCost(double cost) { totalCost = cost; }
 };
 
 #endif // RENTAL_H
