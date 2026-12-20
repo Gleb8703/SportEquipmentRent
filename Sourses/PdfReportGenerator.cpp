@@ -92,7 +92,6 @@ std::string PdfReportGenerator::generateReport(const IEquipmentRepository& equip
 
     QString generatedAt = QString::fromStdString(currentTimestamp()).toHtmlEscaped();
 
-    // TODO: При необходимости подставь реальные значения реквизитов организации
     QString orgName = "Пункт проката спортивного инвентаря";
     QString innText = "—";
     QString activityText = "Прокат спортивного инвентаря и оборудования";
@@ -100,7 +99,6 @@ std::string PdfReportGenerator::generateReport(const IEquipmentRepository& equip
     QString unitText = "Br (белорусские рубли)";
     QString addressText = "—";
 
-    // TODO: Дополни строки категорий/показателей при необходимости
     QString categoryRowsHtml;
     int lineCode = 2111;
     for (const auto& kv : categoryCost) {
