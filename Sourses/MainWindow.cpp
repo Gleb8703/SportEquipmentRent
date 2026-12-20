@@ -188,17 +188,43 @@ private:
     std::vector<Slice> slices;
 };
 
-// --- Виджет графика по месяцам (ось X: Дек .. Ноя, ось Y: выручка) ---
+struct MonthRevenuePoint {
+    QString label;
+    double total = 0.0;
+};
 class MonthlyRevenueChartWidget : public QWidget {
 public:
     explicit MonthlyRevenueChartWidget(QWidget* parent = nullptr)
         : QWidget(parent) {
-        monthlyTotals.fill(0.0);
         setMinimumHeight(280);
+        setRollingWindow(QDate::currentDate(), {});
     }
 
-    void setMonthlyTotals(const std::array<double, 12>& totals) {
-        monthlyTotals = totals;
+    void setRollingWindow(const QDate& anchorDate,
+                          const std::map<int, double>& totalsByYearMonth) {
+        QDate base(anchorDate.year(), anchorDate.month(), 1);
+        QDate start = base.addMonths(-11);
+
+        static const char* kShortMonths[12] = {
+            "Янв", "Фев", "Мар", "Апр", "Май", "Июн",
+            "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"
+        };
+
+        pointsData.clear();
+        pointsData.reserve(12);
+
+        for (int i = 0; i < 12; ++i) {
+            QDate m = start.addMonths(i);
+            int ym = m.year() * 100 + m.month();
+            auto it = totalsByYearMonth.find(ym);
+            double sum = (it != totalsByYearMonth.end()) ? it->second : 0.0;
+
+            QString label = QString("%1 %2")
+                                .arg(kShortMonths[m.month() - 1])
+                                .arg(m.year() % 100, 2, 10, QChar('0'));
+            pointsData.push_back(MonthRevenuePoint{label, sum});
+        }
+
         update();
     }
 
@@ -218,8 +244,8 @@ protected:
         QRect plotRect(leftMargin, topMargin, plotW, plotH);
 
         double maxVal = 0.0;
-        for (double v : monthlyTotals) {
-            if (v > maxVal) maxVal = v;
+        for (const auto& pt : pointsData) {
+            if (pt.total > maxVal) maxVal = pt.total;
         }
         if (maxVal <= 0.0) maxVal = 100.0;
         maxVal *= 1.15;
@@ -248,61 +274,60 @@ protected:
         p.setPen(QPen(QColor("#94a3b8"), 1));
         p.drawLine(plotRect.left(), plotRect.top(), plotRect.left(), plotRect.bottom());
 
-        // 12 месяцев от декабря до ноября
-        const QStringList& labels = decToNovMonthLabels();
-        double stepX = static_cast<double>(plotW) / 12.0;
+        const int count = static_cast<int>(pointsData.size());
+        if (count == 0) return;
+
+        double stepX = static_cast<double>(plotW) / count;
 
         QVector<QPointF> points;
-        points.reserve(12);
+        points.reserve(count);
 
-        for (int i = 0; i < 12; ++i) {
+        for (int i = 0; i < count; ++i) {
             double cx = plotRect.left() + (i + 0.5) * stepX;
-            double frac = std::max(0.0, monthlyTotals[i]) / maxVal;
+            double frac = std::max(0.0, pointsData[i].total) / maxVal;
             double cy = plotRect.bottom() - frac * plotH;
             points.append(QPointF(cx, cy));
 
-            // Подпись месяца по оси X
+            // Подпись месяца и года по оси X
             p.setPen(QColor("#334155"));
             p.drawText(QRectF(plotRect.left() + i * stepX, plotRect.bottom() + 6, stepX, 24),
-                       Qt::AlignCenter, labels[i]);
+                       Qt::AlignCenter, pointsData[i].label);
         }
 
         // Заливка под линией и сама линия графика
-        if (!points.isEmpty()) {
-            QPainterPath areaPath;
-            areaPath.moveTo(points.first().x(), plotRect.bottom());
-            for (const auto& pt : points) {
-                areaPath.lineTo(pt);
-            }
-            areaPath.lineTo(points.last().x(), plotRect.bottom());
-            areaPath.closeSubpath();
+        QPainterPath areaPath;
+        areaPath.moveTo(points.first().x(), plotRect.bottom());
+        for (const auto& pt : points) {
+            areaPath.lineTo(pt);
+        }
+        areaPath.lineTo(points.last().x(), plotRect.bottom());
+        areaPath.closeSubpath();
 
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(37, 99, 235, 35));
-            p.drawPath(areaPath);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(37, 99, 235, 35));
+        p.drawPath(areaPath);
 
-            p.setPen(QPen(QColor("#2563eb"), 2.5));
-            for (int i = 0; i + 1 < points.size(); ++i) {
-                p.drawLine(points[i], points[i + 1]);
-            }
+        p.setPen(QPen(QColor("#2563eb"), 2.5));
+        for (int i = 0; i + 1 < points.size(); ++i) {
+            p.drawLine(points[i], points[i + 1]);
+        }
 
-            // Точки и подписи ненулевых значений
-            for (int i = 0; i < points.size(); ++i) {
-                p.setPen(QPen(QColor("#ffffff"), 1.5));
-                p.setBrush(QColor("#2563eb"));
-                p.drawEllipse(points[i], 4.5, 4.5);
+        // Точки и подписи ненулевых значений
+        for (int i = 0; i < points.size(); ++i) {
+            p.setPen(QPen(QColor("#ffffff"), 1.5));
+            p.setBrush(QColor("#2563eb"));
+            p.drawEllipse(points[i], 4.5, 4.5);
 
-                if (monthlyTotals[i] > 0.0) {
-                    p.setPen(QColor("#0f172a"));
-                    p.drawText(QRectF(points[i].x() - stepX * 0.6, points[i].y() - 20, stepX * 1.2, 16),
-                               Qt::AlignCenter, QString::number(monthlyTotals[i], 'f', 0));
-                }
+            if (pointsData[i].total > 0.0) {
+                p.setPen(QColor("#0f172a"));
+                p.drawText(QRectF(points[i].x() - stepX * 0.6, points[i].y() - 20, stepX * 1.2, 16),
+                           Qt::AlignCenter, QString::number(pointsData[i].total, 'f', 0));
             }
         }
     }
 
 private:
-    std::array<double, 12> monthlyTotals;
+    std::vector<MonthRevenuePoint> pointsData;
 };
 
 MainWindow::MainWindow(QWidget *parent)
@@ -517,8 +542,11 @@ void MainWindow::refreshFinanceView() {
         revenueByCategory[cat] = 0.0;
     }
 
-    std::array<double, 12> monthlyRevenue;
-    monthlyRevenue.fill(0.0);
+    const QDate today = QDate::currentDate();
+    const QDate windowStart = QDate(today.year(), today.month(), 1).addMonths(-11);
+    const QDate windowEnd = QDate(today.year(), today.month(), today.daysInMonth());
+
+    std::map<int, double> revenueByYearMonth;
 
     finOperationsTable->setRowCount(static_cast<int>(rentals.size()));
 
@@ -542,8 +570,10 @@ void MainWindow::refreshFinanceView() {
             std::time_t ts = (r.getEndTimestamp() > 0) ? r.getEndTimestamp() : r.getStartTimestamp();
             if (ts > 0) {
                 QDate dt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(ts)).date();
-                int mIdx = monthToDecToNovIndex(dt.month());
-                monthlyRevenue[mIdx] += amount;
+                if (dt >= windowStart && dt <= windowEnd) {
+                    int ym = dt.year() * 100 + dt.month();
+                    revenueByYearMonth[ym] += amount;
+                }
             }
         } else {
             activeRevenue += amount;
@@ -588,7 +618,8 @@ void MainWindow::refreshFinanceView() {
         });
     }
     finPieChart->setSlices(slices);
-    finMonthlyChart->setMonthlyTotals(monthlyRevenue);
+    finMonthlyChart->setRollingWindow(today, revenueByYearMonth);
+
     double totalCostPrice = 0.0;
     for (const auto& item : items) {
         if (item) {
@@ -717,7 +748,6 @@ void MainWindow::setupRentalPage(QWidget* page) {
 
     actionsLayout->addWidget(rentBtn);
     actionsLayout->addWidget(returnBtn);
-    actionsLayout->addWidget(removeBtn);
     opsLayout->addWidget(actionsBox);
 
     QGroupBox* weatherBox = new QGroupBox("Погода и ценовой фактор");
@@ -762,7 +792,6 @@ void MainWindow::setupRentalPage(QWidget* page) {
 
     mainLayout->addWidget(splitter, 1);
 
-    connect(removeBtn, &QPushButton::clicked, this, &MainWindow::onRemoveEquipment);
     connect(rentBtn, &QPushButton::clicked, this, &MainWindow::onRentEquipment);
     connect(returnBtn, &QPushButton::clicked, this, &MainWindow::onReturnEquipment);
     connect(sortPriceBtn, &QPushButton::clicked, this, &MainWindow::onSortByPrice);
@@ -923,6 +952,10 @@ void MainWindow::setupEditPage(QWidget* page) {
     costPriceSpin->setSuffix(" Br");
     costPriceSpin->setFixedWidth(170);
 
+    removeBtn = new QPushButton("Списать инвентарь");
+    removeBtn->setObjectName("dangerBtn");
+    removeBtn->setMinimumHeight(36);
+
     depositSpin = new QDoubleSpinBox();
     depositSpin->setRange(0.0, 200000.0);
     depositSpin->setDecimals(2);
@@ -982,6 +1015,7 @@ void MainWindow::setupEditPage(QWidget* page) {
     formLayout->addRow(addBtn);
 
     addSideLay->addWidget(addGroup);
+    addSideLay->addWidget(removeBtn);
     addSideLay->addStretch();
     splitter->addWidget(addSideFrame);
 
@@ -999,9 +1033,22 @@ void MainWindow::setupEditPage(QWidget* page) {
     });
     connect(pickImgBtn, &QPushButton::clicked, this, &MainWindow::onChooseNewEquipmentImage);
     connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddEquipment);
+    connect(removeBtn, &QPushButton::clicked, this, &MainWindow::onRemoveEquipment);
+    connect(editTableWidget, &QTableWidget::itemSelectionChanged, this, &MainWindow::updateRemoveButtonState);
+
     connect(editTableWidget, &QTableWidget::itemChanged, this, &MainWindow::onEditTableItemChanged);
     connect(editTableWidget, &QTableWidget::cellClicked, this, &MainWindow::onEditTableCellClicked);
 }
+void MainWindow::updateRemoveButtonState() {
+    if (!removeBtn) return;
+
+    bool canRemove = authService && authService->hasPermission(Permission::RemoveEquipment);
+    int id = (editTableWidget && rentalService) ? getSelectedEquipmentId(editTableWidget) : -1;
+    auto item = (id > 0) ? rentalService->findEquipment(id) : nullptr;
+
+    removeBtn->setEnabled(canRemove && item && item->canBeRemoved());
+}
+
 
 void MainWindow::setupCalendarPage(QWidget* page) {
     QVBoxLayout* mainLay = new QVBoxLayout(page);
@@ -1942,9 +1989,9 @@ void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
 }
 
 void MainWindow::onRemoveEquipment() {
-    int id = getSelectedEquipmentId(tableWidget);
+    int id = getSelectedEquipmentId(editTableWidget);
     if (id < 0) {
-        QMessageBox::information(this, "Внимание", "Выберите позицию в таблице для списания.");
+        QMessageBox::information(this, "Внимание", "Выберите позицию в таблице каталога для списания.");
         return;
     }
 
@@ -2895,10 +2942,14 @@ void MainWindow::setupClientsPage(QWidget* page) {
 
     QHeaderView* hdr = clientsTable->horizontalHeader();
     hdr->setSectionResizeMode(0, QHeaderView::Stretch);
-    hdr->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    hdr->setSectionResizeMode(1, QHeaderView::Fixed);
     hdr->setSectionResizeMode(2, QHeaderView::Stretch);
-    hdr->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    hdr->setSectionResizeMode(3, QHeaderView::Fixed);
+    hdr->setSectionResizeMode(4, QHeaderView::Fixed);
+
+    clientsTable->setColumnWidth(1, 200);
+    clientsTable->setColumnWidth(3, 96);
+    clientsTable->setColumnWidth(4, 96);
 
     boxLay->addWidget(clientsTable);
     mainLay->addWidget(box, 1);

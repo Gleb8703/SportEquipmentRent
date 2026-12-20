@@ -174,7 +174,7 @@ private:
     int getSelectedEquipmentId(QTableWidget* targetTable = nullptr) const;
 
     void showOrderDetailsDialog(int equipmentId, const std::vector<Rental>& rentals, const QDate& contextDate);
-    
+    void updateRemoveButtonState();
     QString getSelectedRenterName() const;
 
     QWidget* createRowImageButtonWidget(int equipmentId, bool hasImage);
