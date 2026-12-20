@@ -70,7 +70,7 @@ QColor colorForCategory(const QString& categoryName, int fallbackIndex = 0) {
         QColor("#4f46e5"),
         QColor("#65a30d")
     };
-    constexpr int paletteSize = static_cast<int>(sizeof(palette) / sizeof(palette[0]));
+    constexpr int paletteSize = static_cast<int>(std::size(palette));
     return palette[std::abs(fallbackIndex) % paletteSize];
 }
 
