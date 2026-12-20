@@ -699,20 +699,25 @@ void MainWindow::setupRentalPage(QWidget* page) {
     tableWidget->verticalHeader()->setVisible(false);
     tableWidget->verticalHeader()->setDefaultSectionSize(34);
 
-    QHeaderView* header = tableWidget->horizontalHeader();
+    auto* header = tableWidget->horizontalHeader();
     header->setStretchLastSection(false);
-    header->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(3, QHeaderView::Stretch);
-    header->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(6, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(7, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(8, QHeaderView::Interactive);
-    header->setSectionResizeMode(9, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(10, QHeaderView::ResizeToContents);
-    tableWidget->setColumnWidth(8, 165);
+    header->setSectionResizeMode(QHeaderView::Interactive);
+
+    tableWidget->setColumnWidth(0, 44);   // ID
+    tableWidget->setColumnWidth(1, 130);  // Категория
+    tableWidget->setColumnWidth(2, 110);  // Производитель
+    header->setSectionResizeMode(3, QHeaderView::Stretch); // Наименование (тянется)
+    tableWidget->setColumnWidth(4, 90);   // Тариф (Br/ч)
+    tableWidget->setColumnWidth(5, 80);   // Залог (Br)
+    header->setSectionResizeMode(6, QHeaderView::Stretch); // Характеристики (тянется)
+    tableWidget->setColumnWidth(7, 92);   // Статус ("Свободен" / "В прокате")
+    tableWidget->setColumnWidth(8, 170);  // Арендатор
+    tableWidget->setColumnWidth(9, 128);  // Выдан (дата и время)
+    tableWidget->setColumnWidth(10, 120); // Фото ("Добавить фото" целиком)
+
+    header->setSectionResizeMode(0, QHeaderView::Fixed);
+    header->setSectionResizeMode(7, QHeaderView::Fixed);
+    header->setSectionResizeMode(10, QHeaderView::Fixed);
 
     tableLayout->addWidget(tableWidget);
     splitter->addWidget(tableGroup);
@@ -875,16 +880,28 @@ void MainWindow::setupEditPage(QWidget* page) {
     editTableWidget->verticalHeader()->setVisible(false);
     editTableWidget->verticalHeader()->setDefaultSectionSize(36);
 
-    QHeaderView* hdr = editTableWidget->horizontalHeader();
-    hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(3, QHeaderView::Stretch);
-    hdr->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(6, QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(7, QHeaderView::ResizeToContents);
+    auto* header = editTableWidget->horizontalHeader();
+header->setStretchLastSection(false);
+header->setSectionResizeMode(QHeaderView::Interactive);
+
+header->setSectionResizeMode(0, QHeaderView::Fixed);       // ID
+editTableWidget->setColumnWidth(0, 44);
+
+editTableWidget->setColumnWidth(1, 125); // Категория
+editTableWidget->setColumnWidth(2, 110); // Производитель
+
+header->setSectionResizeMode(3, QHeaderView::Stretch);     // Наименование (тянется)
+
+editTableWidget->setColumnWidth(4, 90);  // Тариф (Br/ч)
+editTableWidget->setColumnWidth(5, 80);  // Залог (Br)
+
+header->setSectionResizeMode(6, QHeaderView::Interactive); // Характеристики
+editTableWidget->setColumnWidth(6, 230);
+
+header->setSectionResizeMode(7, QHeaderView::Fixed);       // Фото
+editTableWidget->setColumnWidth(7, 132);
+
+
 
     editHintLabel = new QLabel("Совет: нажмите на ячейку любой позиции, чтобы изменить значение. Новые позиции добавляются через форму справа.");
     editHintLabel->setObjectName("mutedLabel");
@@ -1221,7 +1238,7 @@ void MainWindow::applyStylesheet() {
             padding-left: 2px;
         }
         QTableWidget {
-            background-color: #ffffff;
+            background: transparent;
             alternate-background-color: #f8fafc;
             border: 1px solid #e2e8f0;
             border-radius: 6px;
@@ -3272,17 +3289,21 @@ void MainWindow::setupFinancePage(QWidget* page) {
     finOperationsTable->setHorizontalHeaderLabels({
         "Дата", "Инвентарь", "Категория", "Клиент", "Статус", "Залог (Br)", "Сумма (Br)"
     });
-    finOperationsTable->setAlternatingRowColors(true);
-    finOperationsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    finOperationsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    finOperationsTable->verticalHeader()->setVisible(false);
-    finOperationsTable->verticalHeader()->setDefaultSectionSize(30);
-    finOperationsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    finOperationsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    finOperationsTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    finOperationsTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    finOperationsTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
-    finOperationsTable->setMinimumHeight(240);
+    auto* header = finOperationsTable->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(QHeaderView::Stretch);
+    header->setSectionResizeMode(0, QHeaderView::Fixed);
+    header->setSectionResizeMode(2, QHeaderView::Interactive);
+    header->setSectionResizeMode(4, QHeaderView::Fixed);
+    header->setSectionResizeMode(5, QHeaderView::Fixed);
+    header->setSectionResizeMode(6, QHeaderView::Fixed);
+    finOperationsTable->setColumnWidth(0, 155); // Дата (с запасом под дату и время)
+    finOperationsTable->setColumnWidth(2, 165); // Категория
+    finOperationsTable->setColumnWidth(4, 130); // Статус ("Завершён" / "В прокате")
+    finOperationsTable->setColumnWidth(5, 105); // Залог (Br)
+    finOperationsTable->setColumnWidth(6, 110); // Сумма (Br)
+
+    
 
     opsLay->addWidget(finOperationsTable);
     mainLay->addWidget(opsGroup);
