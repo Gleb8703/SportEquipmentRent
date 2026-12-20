@@ -1742,12 +1742,21 @@ void MainWindow::updateSelectionActions() {
 
 int MainWindow::getSelectedEquipmentId(QTableWidget* targetTable) const {
     QTableWidget* tbl = targetTable ? targetTable : tableWidget;
+    if (!tbl) {
+        return -1;
+    }
+
     int currentRow = tbl->currentRow();
-    if (currentRow < 0 || !tbl->item(currentRow, 0)) return -1;
+    QTableWidgetItem* idItem = (currentRow >= 0) ? tbl->item(currentRow, 0) : nullptr;
+    if (!idItem) {
+        return -1;
+    }
+
     bool ok = false;
-    int id = tbl->item(currentRow, 0)->text().toInt(&ok);
+    int id = idItem->text().toInt(&ok);
     return ok ? id : -1;
 }
+
 
 QString MainWindow::getSelectedRenterName() const {
     int currentRow = tableWidget->currentRow();
