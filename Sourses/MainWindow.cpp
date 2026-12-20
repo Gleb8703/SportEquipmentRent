@@ -1383,12 +1383,16 @@ void MainWindow::refreshRentalTable() {
         tableWidget->setItem(row, 1, new QTableWidgetItem(category));
         tableWidget->setItem(row, 2, new QTableWidgetItem(manufacturer));
         tableWidget->setItem(row, 3, new QTableWidgetItem(name));
-        double baseRate = item->getHourlyRate();
-        double mult = weatherService ? weatherService->factorForCategory(category).multiplier : 1.0;
+                double baseRate = item->getHourlyRate();
+        PriceFactorInfo factorInfo = weatherService
+            ? weatherService->factorForCategory(category)
+            : PriceFactorInfo{};
+        double mult = factorInfo.multiplier;
         double adjRate = baseRate * mult;
         QString rateText = (std::abs(mult - 1.0) > 1e-6)
-            ? QString("%1 (%2)").arg(adjRate, 0, 'f', 2).arg(weatherService->factorForCategory(category).badgeText)
+            ? QString("%1 (%2)").arg(adjRate, 0, 'f', 2).arg(factorInfo.badgeText)
             : QString::number(baseRate, 'f', 2);
+
         tableWidget->setItem(row, 4, new QTableWidgetItem(rateText));        tableWidget->setItem(row, 5, new QTableWidgetItem(QString::number(item->getDeposit(), 'f', 2)));
         tableWidget->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(item->getSpecsDescription())));
 
