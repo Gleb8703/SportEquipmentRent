@@ -1,6 +1,5 @@
 #include "RentalService.h"
 #include "Exceptions.h"
-//#include "InvalidDataException.h"
 #include "WinterCategory.h"
 #include "CyclingCategory.h"
 #include "WaterCategory.h"
