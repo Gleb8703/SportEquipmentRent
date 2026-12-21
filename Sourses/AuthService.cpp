@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <cstring>
+#include <vector>
 
 AuthService::AuthService(const std::string& filePath)
     : storagePath(filePath) {
@@ -16,13 +18,19 @@ AuthService::AuthService(const std::string& filePath)
 }
 
 std::string AuthService::generateSaltHex(int byteLength) {
-    QByteArray raw(byteLength, Qt::Uninitialized);
-    QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(raw.data()),
-                                          raw.size() / static_cast<int>(sizeof(quint32)));
-    for (int i = (raw.size() / static_cast<int>(sizeof(quint32))) * static_cast<int>(sizeof(quint32));
-         i < raw.size(); ++i) {
-        raw[i] = static_cast<char>(QRandomGenerator::system()->bounded(256));
+    if (byteLength <= 0) {
+        return {};
     }
+
+    const std::size_t len = static_cast<std::size_t>(byteLength);
+    const std::size_t wordCount = (len + sizeof(quint32) - 1) / sizeof(quint32);
+
+    std::vector<quint32> words(wordCount);
+    QRandomGenerator::system()->fillRange(words.data(), static_cast<qsizetype>(words.size()));
+
+    QByteArray raw(static_cast<qsizetype>(len), Qt::Uninitialized);
+    std::memcpy(raw.data(), words.data(), len);
+
     return raw.toHex().toStdString();
 }
 
