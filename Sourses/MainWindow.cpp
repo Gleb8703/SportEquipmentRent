@@ -1626,14 +1626,21 @@ void MainWindow::refreshCalendarTable() {
             for (const auto& m : dayMatches[d]) groupSigs << m.signature;
             QString daySig = groupSigs.join("||");
 
-            int spanLen = 1;
-            while (d + spanLen < calendarDaysCount) {
-                if (dayMatches[d + spanLen].empty()) break;
-                QStringList nextSigs;
-                for (const auto& m : dayMatches[d + spanLen]) nextSigs << m.signature;
-                if (nextSigs.join("||") != daySig) break;
-                ++spanLen;
-            }
+            auto matchesSpan = [&](int dayIndex) -> bool {
+    const auto& matches = dayMatches[dayIndex];
+    if (matches.empty()) return false;
+
+    QStringList sigs;
+    sigs.reserve(static_cast<qsizetype>(matches.size()));
+    for (const auto& m : matches) sigs << m.signature;
+    return sigs.join("||") == daySig;
+};
+
+int spanLen = 1;
+while ((d + spanLen < calendarDaysCount) && matchesSpan(d + spanLen)) {
+    ++spanLen;
+}
+
 
             QStringList labels;
             QStringList tips;
