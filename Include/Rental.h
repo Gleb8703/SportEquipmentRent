@@ -16,7 +16,6 @@ private:
     std::time_t startTimestamp;
     std::time_t endTimestamp;
     int hours;
-    //double totalCost;
     bool completed;
 
     static std::string formatDateTime(std::time_t ts);
