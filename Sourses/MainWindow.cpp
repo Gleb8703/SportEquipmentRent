@@ -1971,7 +1971,6 @@ void MainWindow::onAddEquipment() {
 }
 
 void MainWindow::onEditTableCellClicked(int, int) {
-    // Прямое редактирование ячеек таблицы выполняется автоматически
 }
 
 void MainWindow::onEditTableItemChanged(QTableWidgetItem* item) {
