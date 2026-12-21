@@ -23,7 +23,7 @@ public:
                               const std::string& clientName,
                               int actualHours,
                               double finalCost,
-                              std::time_t endTimestamp);
+                              std::time_t endTimestamp) override;
 
     std::vector<Rental> getClientHistory(const std::string& clientName) const override;
     const std::vector<Rental>& getAllRentals() const override { return allRentals; }
