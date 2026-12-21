@@ -18,8 +18,8 @@ int main(int argc, char *argv[]) {
     if (loginDlg.exec() != QDialog::Accepted || !authService->isAuthenticated()) {
         return 0;
     }
-    //wererwerrwe
+
     MainWindow w(authService);
     w.show();
-    return app.exec();
+    return QApplication::exec();
 }
